@@ -22,7 +22,7 @@ GitHub Actions with keyless authentication. Nothing listens on the internet; sec
 └──────────────────────────┘             │   ├ .env from Secret Manager → RAM only (/run)       │
                                           │   └ session backup every 6h → versioned bucket       │
                                           │  Firewall: deny all inbound (SSH only via IAP)       │
-                                          │  Cloud Logging + alerts: no heartbeat 20 min,        │
+                                          │  Cloud Logging + alerts: no heartbeat 25 min,        │
                                           │   logged out / code 440 → email                      │
                                           └──────────────────────────────────────────────────────┘
 ```

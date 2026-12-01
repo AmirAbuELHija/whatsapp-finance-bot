@@ -11,13 +11,17 @@ resource "google_monitoring_notification_channel" "email" {
 
 locals {
   channels = google_monitoring_notification_channel.email[*].id
+  # Only the bot's own container logs. Without this, the alert's own "violation" event logs (which mention
+  # wfb_heartbeat and sit on the same VM) matched too, made extra time series that went quiet, and the
+  # "absent" rule fired on them over and over while the bot was fine.
+  bot_logs = "resource.type=\"gce_instance\" AND logName=\"projects/${var.project_id}/logs/cos_containers\""
 }
 
 # The bot logs "heartbeat" every 5 minutes while connected to WhatsApp.
 resource "google_logging_metric" "heartbeat" {
   name        = "${var.name}_heartbeat"
   description = "WhatsApp bot heartbeats (one every 5 minutes while connected)."
-  filter      = "resource.type=\"gce_instance\" AND \"heartbeat\""
+  filter      = "${local.bot_logs} AND jsonPayload.heartbeat=true"
 
   metric_descriptor {
     metric_kind = "DELTA"
@@ -36,19 +40,22 @@ resource "google_monitoring_alert_policy" "bot_down" {
   notification_channels = local.channels
 
   conditions {
-    display_name = "No heartbeat for 20 minutes"
+    display_name = "No heartbeat for 25 minutes"
     condition_absent {
       filter   = "metric.type=\"logging.googleapis.com/user/${google_logging_metric.heartbeat.name}\" AND resource.type=\"gce_instance\""
-      duration = "1200s"
+      duration = "1500s"
+      # 10-minute windows (heartbeats come every 5) and one total across all series, so neither a late
+      # count nor a leftover series can look like "absent". Fires after 25 minutes without a heartbeat.
       aggregations {
-        alignment_period   = "300s"
-        per_series_aligner = "ALIGN_SUM"
+        alignment_period     = "600s"
+        per_series_aligner   = "ALIGN_SUM"
+        cross_series_reducer = "REDUCE_SUM"
       }
     }
   }
 
   documentation {
-    content   = "No heartbeat from the bot for 20 minutes. Check: gcloud compute ssh ${google_compute_instance.bot.name} --zone ${var.zone} --tunnel-through-iap -- sudo journalctl -u whatsapp-bot -n 100"
+    content   = "No heartbeat from the bot for 25 minutes. Check: gcloud compute ssh ${google_compute_instance.bot.name} --zone ${var.zone} --tunnel-through-iap -- sudo journalctl -u whatsapp-bot -n 100"
     mime_type = "text/markdown"
   }
 }
@@ -64,7 +71,7 @@ resource "google_monitoring_alert_policy" "bot_needs_attention" {
   conditions {
     display_name = "Logged out or another copy connected"
     condition_matched_log {
-      filter = "resource.type=\"gce_instance\" AND (\"Logged out from WhatsApp\" OR \"code 440\")"
+      filter = "${local.bot_logs} AND (\"Logged out from WhatsApp\" OR \"code 440\")"
     }
   }
 
