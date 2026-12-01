@@ -3,6 +3,7 @@ import makeWASocket, {
   Browsers,
   DisconnectReason,
   fetchLatestBaileysVersion,
+  fetchLatestWaWebVersion,
   useMultiFileAuthState,
   type GroupMetadata,
   type WASocket,
@@ -35,16 +36,53 @@ export interface WhatsAppConnection {
   close(): void;
 }
 
+type WaVersion = [number, number, number];
+interface VersionResult {
+  version: WaVersion;
+  isLatest: boolean;
+}
+
+/** WhatsApp closes the handshake with 405 when it no longer accepts the client version we send. */
+export const WA_CLIENT_TOO_OLD = 405;
+
+/**
+ * The WhatsApp Web version to send. WhatsApp rejects old versions (405), so ask web.whatsapp.com for the build it
+ * serves now; Baileys' GitHub constant is only a fallback (it lags behind, e.g. the Dec 1, 2026 cutoff). Each
+ * helper returns its bundled version with isLatest=false when it fails: only a confirmed answer is used.
+ */
+export async function resolveWaVersion(
+  logger: { info(obj: object, msg: string): void; warn(obj: object | string, msg?: string): void },
+  lastGood?: WaVersion,
+  sources: readonly { name: string; fetch: () => Promise<VersionResult> }[] = [
+    { name: 'web.whatsapp.com', fetch: () => fetchLatestWaWebVersion() },
+    { name: 'Baileys repository', fetch: () => fetchLatestBaileysVersion() },
+  ],
+): Promise<WaVersion | undefined> {
+  for (const source of sources) {
+    try {
+      const r = await source.fetch();
+      if (r.isLatest) {
+        logger.info({ version: r.version.join('.'), from: source.name }, 'WhatsApp Web version');
+        return r.version;
+      }
+    } catch {
+      // try the next source
+    }
+  }
+  logger.warn(
+    lastGood ? { version: lastGood.join('.') } : {},
+    lastGood
+      ? 'Could not look up the WhatsApp Web version, keeping the last one'
+      : 'Could not look up the WhatsApp Web version, using the bundled one',
+  );
+  return lastGood;
+}
+
 export async function startWhatsApp(options: WhatsAppOptions): Promise<WhatsAppConnection> {
   const { authDir, logger } = options;
   const { state, saveCreds } = await useMultiFileAuthState(authDir);
 
-  let version: [number, number, number] | undefined;
-  try {
-    ({ version } = await fetchLatestBaileysVersion());
-  } catch {
-    logger.warn('Could not fetch the latest WhatsApp Web version, using the bundled one');
-  }
+  let version = await resolveWaVersion(logger);
 
   // Our own messages, so WhatsApp can ask us to re-send them on decrypt retries.
   const sentStore = new TtlCache<proto.IMessage>(Number.POSITIVE_INFINITY, LIMITS.sentMessageStoreSize);
@@ -116,7 +154,12 @@ export async function startWhatsApp(options: WhatsAppOptions): Promise<WhatsAppC
         }
         logger.warn({ code }, `Connection closed, reconnecting in ${retryDelay / 1000}s`);
         setTimeout(() => {
-          if (!closed) current = connect();
+          // 405 = "client too old": WhatsApp stopped accepting our Web version. Look up the live one first.
+          const ready = code === WA_CLIENT_TOO_OLD ? resolveWaVersion(logger, version) : Promise.resolve(version);
+          void ready.then((v) => {
+            version = v;
+            if (!closed) current = connect();
+          });
         }, retryDelay);
         retryDelay = Math.min(retryDelay * 2, TIMING.reconnectMaxMs);
       }
