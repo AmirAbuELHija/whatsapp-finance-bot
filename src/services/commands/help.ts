@@ -18,6 +18,8 @@ export function helpText({ dmWithoutTrigger = false, youtube = false }: HelpOpti
     '- 🖼️ Send a chart or screenshot with the caption "@bot what do you see?" (or reply to a picture with @bot)',
   );
   lines.push("- @bot summary _(today's market dashboard slides)_");
+  lines.push("- @bot trade add NVDA 140 tp 155 sl 132 · @bot trades _(this chat's trades, alerts at TP / SL)_");
+  lines.push("- @bot watch add AAPL above 250 · @bot watchlist _(this chat's watchlist and price alerts)_");
   lines.push('- @bot auto status _(the automatic daily summary; the owner turns it on with "@bot auto on 23:15")_');
   if (youtube) lines.push('- @bot summarize https://youtu.be/... _(or ask: "what does he say about NVDA?")_');
   lines.push(

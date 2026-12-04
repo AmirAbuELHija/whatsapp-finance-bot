@@ -86,6 +86,13 @@ copy is running), so services should not restart it in a loop.
 How it's drawn: `assets/templates/market-summary.html` is the design (edit it to change the look). A headless Chromium opens it offline, `src/adapters/reports/summary-view.ts` fills it, and each slide is screenshotted to PNG. Data sources, in order: Yahoo Finance (live, real indexes and VIX) → **Alpaca** (`ALPACA_KEY_ID` / `ALPACA_SECRET_KEY`: live prices, free plan = IEX exchange, with QQQ / SPY / DIA standing in for the indexes) → **Massive** (`MASSIVE_API_KEY`: the last close, free plan). The pictures always say which one was used. No Chromium (or `CHROMIUM_PATH=off`)? The bot draws its built-in SVG version instead; if that fails too, you get the text briefing with a ⚠️ note. With a topic (`@bot summary il`) you get the text briefing.
 **Automatic daily summary:** in a group, the owner sends `@bot auto on 23:15` and the bot posts the summary pictures there every US trading day at that time (`TIMEZONE`, Israel time by default), followed by a short text: the index moves, up to four headlines and the market mood (🟢 bullish / 🟡 mixed / 🔴 bearish from the average index move, plus the VIX) with the reasons. Weekends and US market holidays are skipped; a restart up to an hour late still posts, and a day is never posted twice. `@bot auto off` stops it, `@bot auto` shows the status (anyone), and `@bot auto now` posts a preview right away. Only the owner can switch it: messages from the bot's own account, or numbers in `OWNER_NUMBERS`. The setting is saved in `auth/auto-summary.json`, so restarts and deploys keep it.
 
+**Trades and watchlist (per group):** every group keeps its own list, and anyone in the group can change it.
+- `@bot trade add NVDA 140 tp 155 sl 132`: a long trade (no entry = the current price; stop-loss < entry < take-profit). `@bot trade edit NVDA tp 160 sl 135`, `@bot trade close NVDA [price]`.
+- `@bot watch add AAPL above 250` (or `below 230`, or no alert), `@bot watch remove AAPL`.
+- `@bot trades` / `@bot watchlist`: a picture card with live prices, profit/loss from the entry, how far each take-profit / stop-loss is, and a stop-loss → take-profit bar.
+- Alerts are posted in the group that owns the trade: ⚠️ within 1% of a take-profit / stop-loss, 🎯 take-profit reached, 🛑 stop-loss hit (the trade then moves to "recently closed"), 🔔 watchlist level crossed. Each alert goes out once.
+- Prices are checked once a minute, 04:00-20:00 New York time on US trading days (pre-market and after-hours included), in one call for every stock: Alpaca (extended hours, IEX prices on the free plan) with Yahoo Finance as the backup. Saved in `auth/trades-watchlist.json`. Alerts are not orders: they can lag by up to a minute and differ slightly from your broker.
+
 **Pictures:** send a chart, portfolio screenshot, statement or photo with the caption `@bot what do you see?`, or reply to any picture with `@bot is this a breakout?`. In a private chat with `DM_WITHOUT_TRIGGER=true` the picture alone is enough. JPG, PNG, WEBP and HEIC up to 8 MB, also sent as files. Needs `GEMINI_API_KEY`; the Groq backup can't see pictures and says so.
 
 **Optional shortcuts** (instant; only `/summary` uses the AI, cached 10 minutes):
@@ -103,6 +110,8 @@ How it's drawn: `assets/templates/market-summary.html` is the design (edit it to
 | `/cagr start end years` · `/budget income` | `/cagr 1000 2500 6` · `/budget 12000` |
 | `/status` (`/uptime`, `/version`) | how long the bot has run and which deployed image it is |
 | `/auto on HH:MM` · `/auto off` · `/auto now` · `/auto` | automatic daily summary in this chat (owner only, except the status) |
+| `/trade add\|edit\|close SYMBOL …` · `/trades` | this chat's long trades with take-profit / stop-loss alerts |
+| `/watch add\|remove SYMBOL [above X] [below Y]` · `/watchlist` | this chat's watchlist and price alerts |
 | `/reset` · `/chatid` · `/help` | forget context · show ids for the allowlist · help |
 
 Symbols use Yahoo format (`TEVA.TA`, `BTC-USD`, `^GSPC`); shortcuts like `BTC`, `SPX`, `TA35`, `GOLD`, `USD/ILS` work too.
@@ -181,15 +190,16 @@ src/
 │   ├── security/               Allowlist authorization · rate limiter
 │   ├── summary/                Market snapshot (Yahoo → Alpaca → Massive), AI-written story, @bot summary
 │   ├── schedule/               Automatic daily summary ("@bot auto on 23:15") on US trading days
+│   ├── tracker/                Per-chat trades (TP / SL alerts) and watchlist, live price feed
 │   └── conversation/           Per-chat memory
 └── adapters/                   Talking to the outside world
     ├── whatsapp/               Baileys connection · ChatTransport implementation · message conversion
     ├── llm/                    OpenAI-compatible provider · Gemini (native API, model catalog, router, rater, mapping)
     ├── market/                 Yahoo Finance + ECB · Alpaca (live backup) · Massive (end-of-day backup) · symbols
     ├── news/ youtube/          Google News RSS · YouTube via Gemini
-    ├── reports/                Stock report cards, charts, summary pictures (headless Chromium) and SVG fallback
+    ├── reports/                Stock report cards, charts, trades / watchlist cards, summary pictures (headless Chromium) and SVG fallback
     ├── documents/              PowerPoint (.pptx) and Word (.docx) builders
-    ├── storage/                Small JSON state files (automatic summary settings)
+    ├── storage/                Small JSON state files (automatic summary settings, trades and watchlists)
     └── http/                   Shared HTTP client (timeouts, cache, typed errors)
 ```
 
