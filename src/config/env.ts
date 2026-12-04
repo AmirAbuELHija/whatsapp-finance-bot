@@ -123,6 +123,8 @@ const EnvSchema = z.object({
   DEFAULT_LANGUAGE: text(DEFAULTS.summaryLanguage).transform((v) => v.toLowerCase()),
   ALLOWED_USERS: list.transform((items) => items.map(digitsOnly).filter(Boolean)),
   ALLOWED_GROUPS: list,
+  /** Who may change bot settings from chat (e.g. "@bot auto on"). Messages you send from the bot's account always count. */
+  OWNER_NUMBERS: list.transform((items) => items.map(digitsOnly).filter(Boolean)),
   ALLOW_EVERYONE: flag(false),
   RESPOND_TO_SELF: flag(true),
   DM_WITHOUT_TRIGGER: flag(false),
@@ -179,6 +181,8 @@ export interface AppConfig {
   access: {
     allowedUsers: string[];
     allowedGroups: string[];
+    /** Phone numbers / WhatsApp ids allowed to change settings from chat (digits only). */
+    owners: string[];
     allowEveryone: boolean;
     respondToSelf: boolean;
     dmWithoutTrigger: boolean;
@@ -237,6 +241,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     access: {
       allowedUsers: e.ALLOWED_USERS,
       allowedGroups: e.ALLOWED_GROUPS,
+      owners: e.OWNER_NUMBERS,
       allowEveryone: e.ALLOW_EVERYONE,
       respondToSelf: e.RESPOND_TO_SELF,
       dmWithoutTrigger: e.DM_WITHOUT_TRIGGER,

@@ -23,6 +23,9 @@ export interface StoryWriter {
 export interface MarketSummaryResult {
   text: string;
   files: OutgoingFile[];
+  /** The numbers and the AI's words behind the slides (the automatic summary writes its own text from them). */
+  snapshot: MarketSnapshot;
+  story: MarketStory;
 }
 
 export interface MarketSummaryOptions {
@@ -59,9 +62,11 @@ export class MarketSummaryService {
       items: headlines.items,
       language,
     });
-    const result = {
+    const result: MarketSummaryResult = {
       text: summaryText(snapshot, story),
       files: await renderer.summarySlides(snapshot, story, timeZone),
+      snapshot,
+      story,
     };
     this.cache.set(language, result);
     return result;

@@ -19,3 +19,10 @@ export function isAuthorized(access: AppConfig['access'], key: MessageKey): bool
   const allowed = new Set(access.allowedUsers);
   return senderIds(key).some((id) => allowed.has(userPart(id)));
 }
+
+/** The owner may change settings from chat: messages from the bot's own account, or from OWNER_NUMBERS. */
+export function isOwner(owners: readonly string[], key: MessageKey): boolean {
+  if (key.fromMe) return true;
+  const allowed = new Set(owners);
+  return senderIds(key).some((id) => allowed.has(userPart(id)));
+}

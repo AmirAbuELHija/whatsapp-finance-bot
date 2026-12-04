@@ -1,6 +1,6 @@
 /** Composition root: builds every service from the config. The only place that knows all concrete classes. */
 import { join } from 'node:path';
-import { CACHE_TTL_MS, GEMINI } from '../config/constants.js';
+import { AUTO_SUMMARY, CACHE_TTL_MS, GEMINI } from '../config/constants.js';
 import type { AppConfig } from '../config/env.js';
 import type { ChatProvider, Logger } from '../core/types.js';
 import { HttpClient, type FetchLike } from '../adapters/http/http-client.js';
@@ -31,6 +31,8 @@ import {
 import type { BackupMarketSource, SummaryRenderer } from '../core/types.js';
 import { CommandRouter } from '../services/commands/command-router.js';
 import { MarketSummaryService } from '../services/summary/market-summary.js';
+import { AutoSummaryScheduler, MemoryAutoSummaryStore } from '../services/schedule/auto-summary.js';
+import { JsonFileAutoSummaryStore } from '../adapters/storage/auto-summary-file.js';
 import { MassiveEndOfDay } from '../adapters/market/massive-eod.js';
 import { AlpacaLiveData } from '../adapters/market/alpaca-live.js';
 import { ConversationHistory } from '../services/conversation/history.js';
@@ -39,7 +41,7 @@ import { RateLimiter } from '../services/security/rate-limiter.js';
 
 export interface ContainerOverrides {
   fetchImpl?: FetchLike;
-  /** Keep model health in memory only (tests). */
+  /** Keep state files (model health, quota, automatic summary) in memory only (tests). */
   memoryHealth?: boolean;
   openAIClient?: ChatCompletionsClient;
 }
@@ -178,19 +180,29 @@ export function createContainer(config: AppConfig, logger: Logger, overrides: Co
     rater,
     logger,
   });
+  const dashboard = new MarketSummaryService({
+    market,
+    news,
+    writer: agent,
+    renderer: summaryRenderer(config.chromiumPath, reports, logger),
+    backups: marketBackups(config, fetchImpl),
+    timeZone: config.bot.timezone,
+  });
+  const autoSummary = new AutoSummaryScheduler({
+    store: overrides.memoryHealth
+      ? new MemoryAutoSummaryStore()
+      : new JsonFileAutoSummaryStore(join(config.whatsapp.authDir, AUTO_SUMMARY.stateFile), logger),
+    build: () => dashboard.build(AUTO_SUMMARY.language),
+    timeZone: config.bot.timezone,
+    logger,
+  });
   const commands = new CommandRouter({
     market,
     news,
     history,
     summarizer: agent,
-    dashboard: new MarketSummaryService({
-      market,
-      news,
-      writer: agent,
-      renderer: summaryRenderer(config.chromiumPath, reports, logger),
-      backups: marketBackups(config, fetchImpl),
-      timeZone: config.bot.timezone,
-    }),
+    dashboard,
+    autoSummary,
     logger,
     timezone: config.bot.timezone,
     summaryLanguage: config.bot.summaryLanguage,
@@ -206,7 +218,7 @@ export function createContainer(config: AppConfig, logger: Logger, overrides: Co
     rateLimiter: new RateLimiter(config.access.rateLimitPerMinute),
   });
 
-  return { market, news, video, providers, rater, history, tools, agent, commands, handler };
+  return { market, news, video, providers, rater, history, tools, agent, commands, handler, autoSummary };
 }
 
 export type Container = ReturnType<typeof createContainer>;

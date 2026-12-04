@@ -9,14 +9,18 @@ import { AiProviderError, UserInputError, messageOf } from '../../core/errors.js
 import * as calc from '../../core/finance/calculators.js';
 import { duration, num, parseAmount, pct, shortTime } from '../../core/text/format.js';
 import { languageFromWord } from '../../core/text/language.js';
+import { parseClockTime } from '../../core/time/clock.js';
 import type { MarketData, NewsItem, NewsSource, OutgoingFile } from '../../core/types.js';
 import type { ConversationHistory } from '../conversation/history.js';
+import type { AutoSummaryControl } from '../schedule/auto-summary.js';
 import { formatConversion, formatHistory, formatNews, formatQuote } from './formatters.js';
 import { helpText } from './help.js';
 
 export interface CommandContext {
   chatId: string;
   senderIds?: readonly string[];
+  /** The bot owner (own account or OWNER_NUMBERS): only they may change settings such as "@bot auto". */
+  isOwner?: boolean;
   /** Commands that make pictures or documents add them here; they are sent after the text. */
   files?: OutgoingFile[];
 }
@@ -38,6 +42,8 @@ export interface CommandRouterOptions {
   history: ConversationHistory;
   summarizer?: Summarizer | undefined;
   dashboard?: DashboardBuilder | undefined;
+  /** "@bot auto on 23:15": the automatic daily summary for a chat. */
+  autoSummary?: AutoSummaryControl | undefined;
   logger?: { warn(obj: object, msg: string): void } | undefined;
   timezone: string;
   /** Language name or code for /summary when none is given. */
@@ -192,6 +198,8 @@ export class CommandRouter {
           `Node ${process.version}`,
         ].join('\n'),
 
+      auto: (args, ctx) => this.auto(args, ctx),
+
       chatid: (_args, ctx) => `Chat: ${ctx.chatId}\nSender ids: ${ctx.senderIds?.join(', ') || '(you)'}`,
     };
 
@@ -207,6 +215,8 @@ export class CommandRouter {
       summery: 'summary',
       סיכום: 'summary',
       ملخص: 'summary',
+      autosummary: 'auto',
+      schedule: 'auto',
       uptime: 'status',
       version: 'status',
     };
@@ -232,6 +242,36 @@ export class CommandRouter {
       if (error instanceof AiProviderError) throw error; // the message handler turns AI errors into friendly text
       return `⚠️ ${messageOf(error)}`;
     }
+  }
+
+  /** "/auto on 23:15" · "/auto off" · "/auto status" · "/auto now" (a preview, sent right here). */
+  private async auto(args: readonly string[], ctx: CommandContext): Promise<string> {
+    const control = this.options.autoSummary;
+    if (!control) throw new UserInputError('The automatic summary is not set up on this bot.');
+    const [first = 'status', ...rest] = args;
+    const action = first.toLowerCase();
+    if (action === 'status') return control.status(ctx.chatId);
+    if (!ctx.isOwner) return '🔒 Only the bot owner can change the automatic summary.';
+
+    if (['on', 'start', 'enable', 'time', 'at'].includes(action) || parseClockTime(first)) {
+      const time = parseClockTime(first) ? args.join(' ') : rest.join(' ');
+      const entry = control.enable(ctx.chatId, time || undefined);
+      return [
+        `✅ Automatic market summary *on*: every US trading day at *${entry.time}* (${this.options.timezone}).`,
+        'Pictures + headlines + the market mood. Turn it off with "@bot auto off".',
+      ].join('\n');
+    }
+    if (['off', 'stop', 'disable'].includes(action)) {
+      return control.disable(ctx.chatId)
+        ? '⏸️ Automatic market summary *off* in this chat.'
+        : 'ℹ️ The automatic market summary was already off here.';
+    }
+    if (['now', 'test', 'preview'].includes(action)) {
+      const preview = await control.preview();
+      ctx.files?.push(...preview.files);
+      return preview.text;
+    }
+    return 'Usage: @bot auto on 23:15 · @bot auto off · @bot auto status · @bot auto now';
   }
 
   private async summary(args: readonly string[], ctx: CommandContext): Promise<string> {

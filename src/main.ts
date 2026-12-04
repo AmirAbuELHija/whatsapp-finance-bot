@@ -52,6 +52,7 @@ async function main(): Promise<void> {
   const state: { connection?: WhatsAppConnection } = {};
   const shutdown = (signal: string, code = 0): void => {
     logger.info({ signal }, 'Shutting down');
+    app.autoSummary.stop();
     state.connection?.close();
     logger.flush();
     process.exit(code);
@@ -80,6 +81,9 @@ async function main(): Promise<void> {
       shutdown(reason, 3);
     },
   });
+
+  // The automatic daily summary ("@bot auto on 23:15") posts through whichever socket is connected.
+  app.autoSummary.start(() => (state.connection?.isOpen ? new BaileysTransport(state.connection.socket) : null));
 
   // Heartbeat for monitoring, and a watchdog: if WhatsApp stays disconnected too long, exit so the
   // service manager (systemd / Docker / PM2) starts a fresh process.
