@@ -96,6 +96,11 @@ export const AUTO_SUMMARY = {
   language: 'en',
 } as const;
 
+/** Per-chat trades (take-profit / stop-loss alerts) and watchlist. */
+export const TRACKER = {
+  stateFile: 'trades-watchlist.json',
+} as const;
+
 export const TIMING = {
   typingRefreshMs: 10_000,
   reconnectInitialMs: 2_000,

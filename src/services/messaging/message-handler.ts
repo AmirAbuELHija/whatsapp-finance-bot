@@ -91,6 +91,44 @@ export function asAutoCommand(prompt: string): string | null {
   return ['/auto', ...rest].join(' ');
 }
 
+const TRADE_ACTIONS = new Set([
+  'add',
+  'new',
+  'open',
+  'edit',
+  'update',
+  'move',
+  'close',
+  'exit',
+  'remove',
+  'delete',
+  'list',
+  'show',
+]);
+const WATCH_ACTIONS = new Set(['add', 'alert', 'remove', 'rm', 'delete', 'del', 'list', 'show']);
+
+/**
+ * "@bot trades", "@bot watchlist", "@bot trade add …", "@bot watch add …", "@bot watch AAPL above 250",
+ * "@bot unwatch AAPL" → slash commands. Questions such as "@bot trades to make today?" stay with the AI.
+ */
+export function asTrackerCommand(prompt: string): string | null {
+  const words = prompt.trim().split(/\s+/).filter(Boolean);
+  const [first = '', ...rest] = words;
+  const name = first.toLowerCase();
+  const next = rest[0]?.toLowerCase();
+  if ((name === 'trades' || name === 'watchlist' || name === 'positions') && !rest.length) return `/${name}`;
+  if (name === 'trade' && next && TRADE_ACTIONS.has(next)) return ['/trade', ...rest].join(' ');
+  if (name === 'unwatch' && rest.length === 1) return `/unwatch ${rest[0] ?? ''}`;
+  if (name === 'watch' && next) {
+    if (WATCH_ACTIONS.has(next)) return ['/watch', ...rest].join(' ');
+    // "watch AAPL" / "watch AAPL above 250": a ticker in capitals, then only alert words and prices
+    const ticker = /^\$?[A-Z][A-Z0-9.-]{0,9}$/.test(rest[0] ?? '');
+    const tail = rest.slice(1).every((w) => /^(above|below|over|under|[<>]|\$?\d[\d,.]*)$/i.test(w));
+    if (ticker && tail && rest.length <= 5) return ['/watch', ...rest].join(' ');
+  }
+  return null;
+}
+
 interface BotRequest {
   prompt: string;
   /** Called with @bot or a real mention (vs. a reply to the bot or a private chat). */
@@ -152,7 +190,9 @@ export class MessageHandler {
       return;
     }
 
-    const summaryCommand = commands.isCommand(prompt) ? null : (asSummaryCommand(prompt) ?? asAutoCommand(prompt));
+    const summaryCommand = commands.isCommand(prompt)
+      ? null
+      : (asSummaryCommand(prompt) ?? asAutoCommand(prompt) ?? asTrackerCommand(prompt));
     if (summaryCommand) prompt = summaryCommand;
     const isCommand = commands.isCommand(prompt);
     const image = isCommand ? null : msg.image;

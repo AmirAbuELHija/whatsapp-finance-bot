@@ -16,6 +16,7 @@ import type {
   PricePoint,
   SnapshotItem,
 } from '../../core/types.js';
+import type { LivePrice, PriceFeed } from '../../services/tracker/price-feed.js';
 
 const BASE = 'https://data.alpaca.markets';
 const DAY_MS = 86_400_000;
@@ -57,7 +58,7 @@ export interface AlpacaOptions {
   feed?: string;
 }
 
-export class AlpacaLiveData implements BackupMarketSource {
+export class AlpacaLiveData implements BackupMarketSource, PriceFeed {
   readonly name = 'Alpaca';
   private readonly http: HttpClient;
   private readonly now: () => number;
@@ -111,6 +112,19 @@ export class AlpacaLiveData implements BackupMarketSource {
       trendLabel: 'Nasdaq 100 (QQQ)',
       source: `Alpaca (live, ${this.options.feed ?? 'iex'})`,
     };
+  }
+
+  /** Latest trade for many US stocks in one call (extended hours included); for the trade and watchlist alerts. */
+  async latest(symbols: readonly string[]): Promise<Map<string, LivePrice>> {
+    const tickers = [...new Set(symbols)].filter((s) => /^[A-Z][A-Z.]{0,5}$/.test(s));
+    const out = new Map<string, LivePrice>();
+    if (!tickers.length) return out;
+    const snaps = await this.stockSnapshots(tickers);
+    for (const ticker of tickers) {
+      const item = toItem(ticker, ticker, snaps[ticker]);
+      if (item?.price != null) out.set(ticker, { price: item.price, changePct: item.changePct });
+    }
+    return out;
   }
 
   private async stockSnapshots(tickers: string[]): Promise<Record<string, Snapshot | null>> {

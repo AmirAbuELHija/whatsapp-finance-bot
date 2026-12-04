@@ -1,6 +1,6 @@
 /** Composition root: builds every service from the config. The only place that knows all concrete classes. */
 import { join } from 'node:path';
-import { AUTO_SUMMARY, CACHE_TTL_MS, GEMINI } from '../config/constants.js';
+import { AUTO_SUMMARY, CACHE_TTL_MS, GEMINI, TRACKER } from '../config/constants.js';
 import type { AppConfig } from '../config/env.js';
 import type { ChatProvider, Logger } from '../core/types.js';
 import { HttpClient, type FetchLike } from '../adapters/http/http-client.js';
@@ -33,6 +33,10 @@ import { CommandRouter } from '../services/commands/command-router.js';
 import { MarketSummaryService } from '../services/summary/market-summary.js';
 import { AutoSummaryScheduler, MemoryAutoSummaryStore } from '../services/schedule/auto-summary.js';
 import { JsonFileAutoSummaryStore } from '../adapters/storage/auto-summary-file.js';
+import { JsonFileTrackerStore } from '../adapters/storage/tracker-file.js';
+import { TrackerCardRenderer } from '../adapters/reports/tracker-card.js';
+import { FallbackPriceFeed, YahooPriceFeed, type PriceFeed } from '../services/tracker/price-feed.js';
+import { MemoryTrackerStore, TradeTracker } from '../services/tracker/tracker.js';
 import { MassiveEndOfDay } from '../adapters/market/massive-eod.js';
 import { AlpacaLiveData } from '../adapters/market/alpaca-live.js';
 import { ConversationHistory } from '../services/conversation/history.js';
@@ -131,6 +135,28 @@ export function marketBackups(config: AppConfig, fetchImpl?: FetchLike): BackupM
   return backups;
 }
 
+/** Prices for the trade and watchlist alerts: Alpaca (one call for every symbol, extended hours) → Yahoo. */
+export function priceFeed(
+  config: AppConfig,
+  market: YahooMarketData,
+  logger: Logger,
+  fetchImpl?: FetchLike,
+): PriceFeed {
+  const feeds: PriceFeed[] = [];
+  if (config.alpaca.keyId && config.alpaca.secretKey) {
+    feeds.push(
+      new AlpacaLiveData({
+        keyId: config.alpaca.keyId,
+        secretKey: config.alpaca.secretKey,
+        feed: config.alpaca.feed,
+        http: new HttpClient({ timeoutMs: 20_000, ...(fetchImpl ? { fetchImpl } : {}) }),
+      }),
+    );
+  }
+  feeds.push(new YahooPriceFeed(market));
+  return new FallbackPriceFeed(feeds, logger);
+}
+
 /** The browser-rendered summary picture when Chromium is available, else (or on failure) the built-in SVG slides. */
 export function summaryRenderer(chromiumPath: string, builtIn: SummaryRenderer, logger?: Logger): SummaryRenderer {
   if (chromiumPath.toLowerCase() === 'off') return builtIn;
@@ -196,6 +222,15 @@ export function createContainer(config: AppConfig, logger: Logger, overrides: Co
     timeZone: config.bot.timezone,
     logger,
   });
+  const tracker = new TradeTracker({
+    store: overrides.memoryHealth
+      ? new MemoryTrackerStore()
+      : new JsonFileTrackerStore(join(config.whatsapp.authDir, TRACKER.stateFile), logger),
+    feed: priceFeed(config, market, logger, fetchImpl),
+    renderer: new TrackerCardRenderer(),
+    timeZone: config.bot.timezone,
+    logger,
+  });
   const commands = new CommandRouter({
     market,
     news,
@@ -203,6 +238,7 @@ export function createContainer(config: AppConfig, logger: Logger, overrides: Co
     summarizer: agent,
     dashboard,
     autoSummary,
+    tracker,
     logger,
     timezone: config.bot.timezone,
     summaryLanguage: config.bot.summaryLanguage,
@@ -218,7 +254,7 @@ export function createContainer(config: AppConfig, logger: Logger, overrides: Co
     rateLimiter: new RateLimiter(config.access.rateLimitPerMinute),
   });
 
-  return { market, news, video, providers, rater, history, tools, agent, commands, handler, autoSummary };
+  return { market, news, video, providers, rater, history, tools, agent, commands, handler, autoSummary, tracker };
 }
 
 export type Container = ReturnType<typeof createContainer>;

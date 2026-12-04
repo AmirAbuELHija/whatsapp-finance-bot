@@ -2,9 +2,6 @@
  * Designed PNG images for WhatsApp: a stock report card (price, change, chart, stats, highlights) and plain charts.
  * SVG is drawn here and rasterized with resvg (Rust, no browser). Fonts are bundled in assets/fonts.
  */
-import { readdirSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
-import { Resvg } from '@resvg/resvg-js';
 import type {
   ChartSeries,
   MarketSnapshot,
@@ -18,25 +15,10 @@ import { summarySvgs } from './summary-slides.js';
 import { fileNameFor, isRtl } from '../documents/document-text.js';
 import { chartSvg } from './chart.js';
 import { COLORS, FONT, formatPct, formatPrice, text, wrap } from './svg.js';
+import { svgToPng } from './png.js';
 
-const FONT_DIR = fileURLToPath(new URL('../../../assets/fonts/', import.meta.url));
 const WIDTH = 1080;
 const PAD = 56;
-
-let fontFiles: string[] | undefined;
-const fonts = (): string[] =>
-  (fontFiles ??= readdirSync(FONT_DIR)
-    .filter((f) => f.endsWith('.ttf'))
-    .map((f) => FONT_DIR + f));
-
-function toPng(svg: string, width: number): Uint8Array {
-  const resvg = new Resvg(svg, {
-    fitTo: { mode: 'width', value: width },
-    font: { fontFiles: fonts(), loadSystemFonts: false, defaultFontFamily: 'Noto Sans' },
-    background: '#FFFFFF',
-  });
-  return resvg.render().asPng();
-}
 
 export class StockReportRenderer implements ReportRenderer, SummaryRenderer {
   summarySlides(snapshot: MarketSnapshot, story: MarketStory, timeZone: string): Promise<OutgoingFile[]> {
@@ -45,7 +27,7 @@ export class StockReportRenderer implements ReportRenderer, SummaryRenderer {
       summarySvgs(snapshot, story, timeZone).map((svg, i) => ({
         fileName: `market-summary-${day}-${i + 1}.png`,
         mimeType: 'image/png',
-        data: toPng(svg, 1920),
+        data: svgToPng(svg, 1920),
       })),
     );
   }
@@ -162,7 +144,7 @@ export class StockReportRenderer implements ReportRenderer, SummaryRenderer {
     return Promise.resolve({
       fileName: fileNameFor(`${quote.symbol}-report`, 'png'),
       mimeType: 'image/png',
-      data: toPng(svg, WIDTH),
+      data: svgToPng(svg, WIDTH),
       caption,
     });
   }
@@ -174,6 +156,6 @@ export class StockReportRenderer implements ReportRenderer, SummaryRenderer {
       text(24, 44, chart.title, { size: 28, weight: 700 }) +
       chartSvg(chart.points, { x: 24, y: 72, width: width - 48, height: height - 140 }) +
       `</svg>`;
-    return toPng(svg, width);
+    return svgToPng(svg, width);
   }
 }

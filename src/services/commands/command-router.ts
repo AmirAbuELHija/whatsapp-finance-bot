@@ -13,6 +13,7 @@ import { parseClockTime } from '../../core/time/clock.js';
 import type { MarketData, NewsItem, NewsSource, OutgoingFile } from '../../core/types.js';
 import type { ConversationHistory } from '../conversation/history.js';
 import type { AutoSummaryControl } from '../schedule/auto-summary.js';
+import type { TradeTracker } from '../tracker/tracker.js';
 import { formatConversion, formatHistory, formatNews, formatQuote } from './formatters.js';
 import { helpText } from './help.js';
 
@@ -44,6 +45,8 @@ export interface CommandRouterOptions {
   dashboard?: DashboardBuilder | undefined;
   /** "@bot auto on 23:15": the automatic daily summary for a chat. */
   autoSummary?: AutoSummaryControl | undefined;
+  /** Per-chat trades (TP / SL alerts) and watchlist. */
+  tracker?: TradeTracker | undefined;
   logger?: { warn(obj: object, msg: string): void } | undefined;
   timezone: string;
   /** Language name or code for /summary when none is given. */
@@ -199,6 +202,11 @@ export class CommandRouter {
         ].join('\n'),
 
       auto: (args, ctx) => this.auto(args, ctx),
+      trade: (args, ctx) => this.trade(args, ctx),
+      trades: (_args, ctx) => this.listed(ctx, 'trades'),
+      watch: (args, ctx) => this.watch(args, ctx),
+      watchlist: (_args, ctx) => this.listed(ctx, 'watchlist'),
+      unwatch: (args, ctx) => this.trackerOrThrow().unwatch(ctx.chatId, args),
 
       chatid: (_args, ctx) => `Chat: ${ctx.chatId}\nSender ids: ${ctx.senderIds?.join(', ') || '(you)'}`,
     };
@@ -216,6 +224,8 @@ export class CommandRouter {
       סיכום: 'summary',
       ملخص: 'summary',
       autosummary: 'auto',
+      positions: 'trades',
+      wl: 'watchlist',
       schedule: 'auto',
       uptime: 'status',
       version: 'status',
@@ -272,6 +282,75 @@ export class CommandRouter {
       return preview.text;
     }
     return 'Usage: @bot auto on 23:15 · @bot auto off · @bot auto status · @bot auto now';
+  }
+
+  private trackerOrThrow(): TradeTracker {
+    const { tracker } = this.options;
+    if (!tracker) throw new UserInputError('Trades and the watchlist are not set up on this bot.');
+    return tracker;
+  }
+
+  /** Sends a trades / watchlist picture card (or a short text when the list is empty). */
+  private async listed(ctx: CommandContext, which: 'trades' | 'watchlist'): Promise<string> {
+    const tracker = this.trackerOrThrow();
+    const card = which === 'trades' ? await tracker.tradesCard(ctx.chatId) : await tracker.watchlistCard(ctx.chatId);
+    ctx.files?.push(...card.files);
+    return card.text;
+  }
+
+  /** "/trade add NVDA 140 tp 155 sl 132" · "/trade edit NVDA tp 160" · "/trade close NVDA [price]" · "/trade list". */
+  private async trade(args: readonly string[], ctx: CommandContext): Promise<string> {
+    const tracker = this.trackerOrThrow();
+    const [first = 'list', ...rest] = args;
+    switch (first.toLowerCase()) {
+      case 'add':
+      case 'new':
+      case 'open':
+      case 'buy':
+        return tracker.addTrade(ctx.chatId, rest);
+      case 'edit':
+      case 'update':
+      case 'move':
+        return tracker.editTrade(ctx.chatId, rest);
+      case 'close':
+      case 'exit':
+      case 'sell':
+      case 'remove':
+      case 'delete':
+        return tracker.closeTrade(ctx.chatId, rest);
+      case 'list':
+      case 'show':
+        return this.listed(ctx, 'trades');
+      default:
+        return [
+          'Trades in this chat (long, with take-profit / stop-loss alerts):',
+          '@bot trade add NVDA 140 tp 155 sl 132 _(no entry = the current price)_',
+          '@bot trade edit NVDA tp 160 sl 135',
+          '@bot trade close NVDA',
+          '@bot trades _(picture of all open trades)_',
+        ].join('\n');
+    }
+  }
+
+  /** "/watch add AAPL [above 250] [below 230]" · "/watch remove AAPL" · "/watch list" · "/watch AAPL above 250". */
+  private async watch(args: readonly string[], ctx: CommandContext): Promise<string> {
+    const tracker = this.trackerOrThrow();
+    const [first = 'list', ...rest] = args;
+    switch (first.toLowerCase()) {
+      case 'add':
+      case 'alert':
+        return tracker.watch(ctx.chatId, rest);
+      case 'remove':
+      case 'rm':
+      case 'delete':
+      case 'del':
+        return tracker.unwatch(ctx.chatId, rest);
+      case 'list':
+      case 'show':
+        return this.listed(ctx, 'watchlist');
+      default:
+        return tracker.watch(ctx.chatId, args);
+    }
   }
 
   private async summary(args: readonly string[], ctx: CommandContext): Promise<string> {
