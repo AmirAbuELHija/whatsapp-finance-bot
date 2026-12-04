@@ -8,6 +8,7 @@ import { escapeRegExp, languageFromWord } from '../../core/text/language.js';
 import { parseTrigger, userPart } from '../../core/text/trigger.js';
 import { extractYouTubeId } from '../../core/text/youtube-link.js';
 import { toWhatsApp } from '../../core/text/whatsapp-markdown.js';
+import { parseClockTime } from '../../core/time/clock.js';
 import type {
   ChatTransport,
   ImageAttachment,
@@ -18,7 +19,7 @@ import type {
 } from '../../core/types.js';
 import { TOOL } from '../agent/tool-registry.js';
 import type { CommandRouter } from '../commands/command-router.js';
-import { isAuthorized, isGroup, senderIds } from '../security/authorization.js';
+import { isAuthorized, isGroup, isOwner, senderIds } from '../security/authorization.js';
 import type { RateLimiter } from '../security/rate-limiter.js';
 
 export interface Assistant {
@@ -77,6 +78,17 @@ export function asSummaryCommand(prompt: string): string | null {
   const languages = rest.filter((w) => languageFromWord(w));
   if (rest.some((w) => !FILLER_WORDS.has(w) && !languageFromWord(w))) return null;
   return ['/summary', ...languages.slice(0, 1)].join(' ');
+}
+
+const AUTO_ACTIONS = new Set(['on', 'off', 'status', 'now', 'test', 'preview', 'start', 'stop', 'enable', 'disable']);
+
+/** "@bot auto on 23:15" / "@bot auto off" / "@bot auto" → "/auto …". Anything longer stays a question for the AI. */
+export function asAutoCommand(prompt: string): string | null {
+  const [first, ...rest] = prompt.trim().split(/\s+/).filter(Boolean);
+  if (!first || !/^auto(-?summary)?$/i.test(first) || rest.length > 3) return null;
+  const next = rest[0];
+  if (next && !AUTO_ACTIONS.has(next.toLowerCase()) && !parseClockTime(rest.join(' '))) return null;
+  return ['/auto', ...rest].join(' ');
 }
 
 interface BotRequest {
@@ -140,7 +152,7 @@ export class MessageHandler {
       return;
     }
 
-    const summaryCommand = commands.isCommand(prompt) ? null : asSummaryCommand(prompt);
+    const summaryCommand = commands.isCommand(prompt) ? null : (asSummaryCommand(prompt) ?? asAutoCommand(prompt));
     if (summaryCommand) prompt = summaryCommand;
     const isCommand = commands.isCommand(prompt);
     const image = isCommand ? null : msg.image;
@@ -156,7 +168,13 @@ export class MessageHandler {
     const files: OutgoingFile[] = []; // documents / slides the AI created
     try {
       if (!prompt && !image) answer = await commands.run('/help', { chatId, senderIds: ids });
-      else if (isCommand) answer = await commands.run(prompt, { chatId, senderIds: ids, files });
+      else if (isCommand)
+        answer = await commands.run(prompt, {
+          chatId,
+          senderIds: ids,
+          files,
+          isOwner: isOwner(config.access.owners, key),
+        });
       else {
         fromAI = true;
         const ask = prompt || DEFAULT_IMAGE_QUESTION;

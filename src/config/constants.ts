@@ -89,6 +89,13 @@ export const IMAGE_MIME_TYPES: readonly string[] = [
   'image/heif',
 ];
 
+/** "@bot auto on 23:15": the automatic daily market summary. */
+export const AUTO_SUMMARY = {
+  /** Saved next to the WhatsApp login (the only folder the server keeps). */
+  stateFile: 'auto-summary.json',
+  language: 'en',
+} as const;
+
 export const TIMING = {
   typingRefreshMs: 10_000,
   reconnectInitialMs: 2_000,

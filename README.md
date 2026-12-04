@@ -84,6 +84,8 @@ copy is running), so services should not restart it in a loop.
 **Market summary pictures:** `@bot summary` (also `summery`, `sum`, `סיכום`, `ملخص`, with "?", "please", "today" or a language: `@bot summary he`) → two 1920×1080 pictures in the Market Summary artifact's dark trading-terminal design. Picture 1: the day's headline, VIX fear gauge, Nasdaq / S&P 500 / Dow, how many of the 11 sectors fell, the biggest moves in the watchlist, each index from the open to now, a "why it moved" flow, oil / gold / Bitcoin / 10Y and what's next. Picture 2: a sector scoreboard, the Nasdaq's 6-month trend, best and worst on the watchlist and the six top market news stories. Every number is live from Yahoo Finance at the moment you ask; the AI only writes the words (one call, cached 10 minutes).
 
 How it's drawn: `assets/templates/market-summary.html` is the design (edit it to change the look). A headless Chromium opens it offline, `src/adapters/reports/summary-view.ts` fills it, and each slide is screenshotted to PNG. Data sources, in order: Yahoo Finance (live, real indexes and VIX) → **Alpaca** (`ALPACA_KEY_ID` / `ALPACA_SECRET_KEY`: live prices, free plan = IEX exchange, with QQQ / SPY / DIA standing in for the indexes) → **Massive** (`MASSIVE_API_KEY`: the last close, free plan). The pictures always say which one was used. No Chromium (or `CHROMIUM_PATH=off`)? The bot draws its built-in SVG version instead; if that fails too, you get the text briefing with a ⚠️ note. With a topic (`@bot summary il`) you get the text briefing.
+**Automatic daily summary:** in a group, the owner sends `@bot auto on 23:15` and the bot posts the summary pictures there every US trading day at that time (`TIMEZONE`, Israel time by default), followed by a short text: the index moves, up to four headlines and the market mood (🟢 bullish / 🟡 mixed / 🔴 bearish from the average index move, plus the VIX) with the reasons. Weekends and US market holidays are skipped; a restart up to an hour late still posts, and a day is never posted twice. `@bot auto off` stops it, `@bot auto` shows the status (anyone), and `@bot auto now` posts a preview right away. Only the owner can switch it: messages from the bot's own account, or numbers in `OWNER_NUMBERS`. The setting is saved in `auth/auto-summary.json`, so restarts and deploys keep it.
+
 **Pictures:** send a chart, portfolio screenshot, statement or photo with the caption `@bot what do you see?`, or reply to any picture with `@bot is this a breakout?`. In a private chat with `DM_WITHOUT_TRIGGER=true` the picture alone is enough. JPG, PNG, WEBP and HEIC up to 8 MB, also sent as files. Needs `GEMINI_API_KEY`; the Groq backup can't see pictures and says so.
 
 **Optional shortcuts** (instant; only `/summary` uses the AI, cached 10 minutes):
@@ -100,6 +102,7 @@ How it's drawn: `assets/templates/market-summary.html` is the design (edit it to
 | `/goal target rate% years [saved]` | `/goal 100k 6 10 5000` |
 | `/cagr start end years` · `/budget income` | `/cagr 1000 2500 6` · `/budget 12000` |
 | `/status` (`/uptime`, `/version`) | how long the bot has run and which deployed image it is |
+| `/auto on HH:MM` · `/auto off` · `/auto now` · `/auto` | automatic daily summary in this chat (owner only, except the status) |
 | `/reset` · `/chatid` · `/help` | forget context · show ids for the allowlist · help |
 
 Symbols use Yahoo format (`TEVA.TA`, `BTC-USD`, `^GSPC`); shortcuts like `BTC`, `SPX`, `TA35`, `GOLD`, `USD/ILS` work too.
@@ -117,6 +120,7 @@ All settings live in `.env` (see [`.env.example`](.env.example) for every option
 | `ROUTER_RATING` / `GEMINI_THINKING_LEVEL` | `ai` / `auto` | How questions are rated 1-10; thinking per routing level or forced |
 | `LLM_API_KEY` / `LLM_BASE_URL` / `LLM_MODEL` | — / Groq / `openai/gpt-oss-120b` | Any OpenAI-compatible API (Groq, OpenRouter, Ollama) |
 | `ALLOWED_USERS` / `ALLOWED_GROUPS` / `ALLOW_EVERYONE` | — / — / `false` | Who may use the bot |
+| `OWNER_NUMBERS` | — | Who may change settings from chat (`@bot auto on 23:15`), besides the bot's own account. Phone numbers with country code and/or WhatsApp `@lid` ids from `/chatid` |
 | `DM_WITHOUT_TRIGGER` | `false` | Answer every private message without `@bot` |
 | `REPLY_LANGUAGE` | `auto` | `en`, `he`, `ar`… to force one language |
 | `BOT_INSTRUCTIONS` | — | Your own rules for the AI; they override the defaults |
@@ -166,6 +170,7 @@ src/
 │   ├── ai/                     Request rating (1-10) interface and heuristic
 │   ├── finance/                Compound growth, loans, savings goals, CAGR, budgets
 │   ├── text/                   Trigger parsing, formatting, WhatsApp markdown, languages
+│   ├── time/                   Clock times typed in chat · US market trading days and holidays
 │   ├── cache/                  TTL cache
 │   ├── errors.ts               Typed errors: ConfigError, UserInputError, UpstreamError, AiProviderError
 │   └── types.ts                Shared interfaces (ChatProvider, MarketData, NewsSource, VideoAnalyzer…)
@@ -175,6 +180,7 @@ src/
 │   ├── messaging/              MessageHandler: trigger → authorize → rate-limit → answer
 │   ├── security/               Allowlist authorization · rate limiter
 │   ├── summary/                Market snapshot (Yahoo → Alpaca → Massive), AI-written story, @bot summary
+│   ├── schedule/               Automatic daily summary ("@bot auto on 23:15") on US trading days
 │   └── conversation/           Per-chat memory
 └── adapters/                   Talking to the outside world
     ├── whatsapp/               Baileys connection · ChatTransport implementation · message conversion
@@ -183,6 +189,7 @@ src/
     ├── news/ youtube/          Google News RSS · YouTube via Gemini
     ├── reports/                Stock report cards, charts, summary pictures (headless Chromium) and SVG fallback
     ├── documents/              PowerPoint (.pptx) and Word (.docx) builders
+    ├── storage/                Small JSON state files (automatic summary settings)
     └── http/                   Shared HTTP client (timeouts, cache, typed errors)
 ```
 
