@@ -33,6 +33,7 @@ GitHub Actions with keyless authentication. Nothing listens on the internet; sec
 | VM boot config | `infra/vm/` (cloud-init + systemd units + scripts) |
 | Pipelines | `.github/workflows/` (`ci`, `security`, `terraform`, `deploy`) |
 | One-time scripts | `infra/bootstrap.sh`, `infra/upload-config.sh`, `infra/upload-session.sh` |
+| Settings sync | `infra/vm/config-watcher.sh` (VM: restarts the bot when a newer `.env` version is saved) · `scripts/env-sync.sh` (your Mac: checks and uploads `.env` when it changes) |
 
 ## Cost
 
@@ -81,7 +82,8 @@ From now on: open a pull request → checks + Terraform plan as a comment → me
 | Logs | Cloud Console → Logging, or `gcloud logging read 'resource.type="gce_instance"' --limit 50` |
 | Shell on the VM | `gcloud compute ssh wfb-bot --zone us-central1-a --tunnel-through-iap` |
 | Restart the bot | `… --tunnel-through-iap -- sudo systemctl restart whatsapp-bot` |
-| Change settings | edit `.env` → `infra/upload-config.sh <project> .env` → restart |
+| Change settings | edit `.env` → `infra/upload-config.sh <project> .env`; the VM restarts the bot on the new version within ~1 min |
+| Upload `.env` on every save (macOS) | `scripts/install-env-sync.sh <project>` once (`--uninstall` to remove); log in `~/Library/Logs/wfb-env-sync.log` |
 | Roll back | Actions → Deploy → Run workflow → paste an earlier `…/bot@sha256:…` (empty = rebuild current `main`) |
 | Gemini quota / models | `… --tunnel-through-iap -- sudo cat /var/lib/wfb/auth/gemini-quota.json` |
 

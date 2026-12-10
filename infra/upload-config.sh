@@ -13,5 +13,4 @@ trap 'rm -f "$filtered"' EXIT
 grep -v -E '^\s*AUTH_DIR=' "$ENV_FILE" >"$filtered"
 
 gcloud secrets versions add "$SECRET" --project "$PROJECT_ID" --data-file="$filtered"
-echo "✅ Saved. Restart the bot to load it:"
-echo "   gcloud compute ssh wfb-bot --zone us-central1-a --tunnel-through-iap -- sudo systemctl restart whatsapp-bot"
+echo "✅ Saved. The VM restarts the bot with the new settings within about a minute."

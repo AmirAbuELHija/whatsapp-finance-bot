@@ -31,7 +31,7 @@ locals {
   image_repo    = "${local.registry_host}/${var.project_id}/${google_artifact_registry_repository.this.repository_id}/bot"
 
   vm_files = {
-    for f in ["common.sh", "run-bot.sh", "backup-auth.sh", "deploy-watcher.sh"] :
+    for f in ["common.sh", "run-bot.sh", "backup-auth.sh", "deploy-watcher.sh", "config-watcher.sh"] :
     f => file("${path.module}/../vm/${f}")
   }
 

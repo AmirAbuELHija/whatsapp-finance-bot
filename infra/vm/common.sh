@@ -22,11 +22,20 @@ token() {
   md instance/service-accounts/default/token | sed -nE 's/.*"access_token" *: *"([^"]+)".*/\1/p'
 }
 
+# The latest version of the bot's .env in Secret Manager (the raw API response; holds the settings).
+secret_latest() {
+  curl -fsS -H "Authorization: Bearer $(token)" \
+    "https://secretmanager.googleapis.com/v1/projects/${PROJECT_ID}/secrets/${SECRET_NAME}/versions/latest:access"
+}
+
+# The version number in a secret_latest response (e.g. 7).
+secret_version() { tr -d '\n ' | sed -nE 's#.*"name":"[^"]*/versions/([0-9]+)".*#\1#p'; }
+
 # The bot's .env from Secret Manager, written to a RAM-only file readable by the container user only.
+# Its version number goes next to it (<file>.version) so the config watcher can tell when a newer one is saved.
 fetch_env() {
   local out="$1" resp data
-  resp="$(curl -fsS -H "Authorization: Bearer $(token)" \
-    "https://secretmanager.googleapis.com/v1/projects/${PROJECT_ID}/secrets/${SECRET_NAME}/versions/latest:access")" || {
+  resp="$(secret_latest)" || {
     log "Could not read secret ${SECRET_NAME}. Add it with: gcloud secrets versions add ${SECRET_NAME} --data-file=.env"
     return 1
   }
@@ -34,6 +43,7 @@ fetch_env() {
   (umask 077 && printf '%s' "$data" | base64 -d >"$out")
   chown "${CONTAINER_UID}:${CONTAINER_UID}" "$out"
   chmod 400 "$out"
+  printf '%s' "$resp" | secret_version >"${out}.version"
 }
 
 # Restores the WhatsApp session from the latest backup when this disk has none (new or rebuilt VM).

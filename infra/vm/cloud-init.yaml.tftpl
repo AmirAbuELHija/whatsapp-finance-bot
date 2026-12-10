@@ -55,6 +55,21 @@ write_files:
       [Install]
       WantedBy=multi-user.target
 
+  - path: /etc/systemd/system/wfb-config-watcher.service
+    permissions: "0644"
+    content: |
+      [Unit]
+      Description=Restart the WhatsApp bot when its settings (.env in Secret Manager) change
+      After=network-online.target
+
+      [Service]
+      ExecStart=/bin/bash /etc/wfb/config-watcher.sh
+      Restart=always
+      RestartSec=10
+
+      [Install]
+      WantedBy=multi-user.target
+
   - path: /etc/systemd/system/wfb-backup.service
     permissions: "0644"
     content: |
@@ -81,5 +96,5 @@ write_files:
 
 runcmd:
   - systemctl daemon-reload
-  - systemctl enable --now wfb-deploy-watcher.service wfb-backup.timer
+  - systemctl enable --now wfb-deploy-watcher.service wfb-config-watcher.service wfb-backup.timer
   - systemctl start whatsapp-bot.service
