@@ -39,6 +39,7 @@ import { FallbackPriceFeed, YahooPriceFeed, type PriceFeed } from '../services/t
 import { MemoryTrackerStore, TradeTracker } from '../services/tracker/tracker.js';
 import { MassiveEndOfDay } from '../adapters/market/massive-eod.js';
 import { AlpacaLiveData } from '../adapters/market/alpaca-live.js';
+import { FallbackMarketData } from '../adapters/market/fallback-market.js';
 import { ConversationHistory } from '../services/conversation/history.js';
 import { MessageHandler } from '../services/messaging/message-handler.js';
 import { RateLimiter } from '../services/security/rate-limiter.js';
@@ -135,6 +136,17 @@ export function marketBackups(config: AppConfig, fetchImpl?: FetchLike): BackupM
   return backups;
 }
 
+/** Alpaca as the backup for quotes and price history (null without Alpaca keys). */
+export function alpacaQuotes(config: AppConfig, fetchImpl?: FetchLike): AlpacaLiveData | null {
+  if (!config.alpaca.keyId || !config.alpaca.secretKey) return null;
+  return new AlpacaLiveData({
+    keyId: config.alpaca.keyId,
+    secretKey: config.alpaca.secretKey,
+    feed: config.alpaca.feed,
+    http: new HttpClient({ cacheTtlMs: CACHE_TTL_MS.market, timeoutMs: 20_000, ...(fetchImpl ? { fetchImpl } : {}) }),
+  });
+}
+
 /** Prices for the trade and watchlist alerts: Alpaca (one call for every symbol, extended hours) → Yahoo. */
 export function priceFeed(
   config: AppConfig,
@@ -170,9 +182,12 @@ export function summaryRenderer(chromiumPath: string, builtIn: SummaryRenderer, 
 
 export function createContainer(config: AppConfig, logger: Logger, overrides: ContainerOverrides = {}) {
   const fetchImpl = overrides.fetchImpl;
-  const market = new YahooMarketData(
+  // Yahoo first; quotes and history fall back to Alpaca when Yahoo fails. The summary and the trade alerts
+  // keep plain Yahoo: they have their own backups (and must not mix ETF stand-ins into index figures).
+  const yahoo = new YahooMarketData(
     new HttpClient({ cacheTtlMs: CACHE_TTL_MS.market, ...(fetchImpl ? { fetchImpl } : {}) }),
   );
+  const market = new FallbackMarketData(yahoo, alpacaQuotes(config, fetchImpl), logger);
   const news = new NewsService(new HttpClient({ cacheTtlMs: CACHE_TTL_MS.news, ...(fetchImpl ? { fetchImpl } : {}) }));
   const gemini = createGeminiShared(config, logger, overrides);
   const video = new YouTubeVideoService(gemini.api, {
@@ -207,7 +222,7 @@ export function createContainer(config: AppConfig, logger: Logger, overrides: Co
     logger,
   });
   const dashboard = new MarketSummaryService({
-    market,
+    market: yahoo,
     news,
     writer: agent,
     renderer: summaryRenderer(config.chromiumPath, reports, logger),
@@ -226,7 +241,7 @@ export function createContainer(config: AppConfig, logger: Logger, overrides: Co
     store: overrides.memoryHealth
       ? new MemoryTrackerStore()
       : new JsonFileTrackerStore(join(config.whatsapp.authDir, TRACKER.stateFile), logger),
-    feed: priceFeed(config, market, logger, fetchImpl),
+    feed: priceFeed(config, yahoo, logger, fetchImpl),
     renderer: new TrackerCardRenderer(),
     timeZone: config.bot.timezone,
     logger,

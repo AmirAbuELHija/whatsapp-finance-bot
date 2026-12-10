@@ -4,7 +4,7 @@ An AI assistant that lives in WhatsApp. Tag it with **`@bot`** in a group or pri
 
 - **Talks naturally** in any language (Arabic, Hebrew, English…). Reply to its message to continue the conversation.
 - **Two AIs, automatic failover:** Google Gemini and/or Groq (or any OpenAI-compatible API).
-- **Free data sources:** Yahoo Finance, ECB rates, Google News. No paid API keys needed. Optional free Alpaca and Massive keys add live and end-of-day backups for `@bot summary`.
+- **Free data sources:** Yahoo Finance, ECB rates, Google News. No paid API keys needed. Optional free Alpaca and Massive keys add live and end-of-day backups for `@bot summary`; with Alpaca keys, every price question (quotes, history, report cards, documents) also falls back to Alpaca when Yahoo fails (US stocks, crypto vs USD, and SPY / QQQ / DIA as labelled stand-ins for the main indexes).
 - **Sends files, not just text:** stock report cards and market summary pictures, PowerPoint slides and Word documents.
 - **Runs anywhere Node 22 runs:** macOS, Linux servers, Windows, Docker.
 
