@@ -24,9 +24,9 @@
   "license": "MIT",
   "dependencies": {
     "@resvg/resvg-js": "^2.6.2",
-    "baileys": "^7.0.1",
+    "baileys": "^7.2.0",
     "docx": "^9.16.2",
-    "openai": "^7.69.0",
+    "openai": "^7.71.0",
     "pino": "^10.4.0",
     "playwright-core": "^1.65.2",
     "pptxgenjs": "^4.0.1",
