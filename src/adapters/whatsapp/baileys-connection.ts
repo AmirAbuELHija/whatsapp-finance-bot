@@ -80,6 +80,10 @@ export async function resolveWaVersion(
 
 export async function startWhatsApp(options: WhatsAppOptions): Promise<WhatsAppConnection> {
   const { authDir, logger } = options;
+  // Baileys 7.2 marks the file store deprecated in favour of SQLite, but still supports it.
+  // We run a single bot process, and switching stores would mean migrating the live
+  // WhatsApp session, so we keep it until we choose to move.
+  // eslint-disable-next-line @typescript-eslint/no-deprecated
   const { state, saveCreds } = await useMultiFileAuthState(authDir);
 
   let version = await resolveWaVersion(logger);
