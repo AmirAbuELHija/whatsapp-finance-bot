@@ -375,7 +375,12 @@ test('hedging: a slow model gets a faster one asked in parallel; the first answe
       });
     return text(`quick answer from ${model}`);
   });
-  const router = new GeminiChatProvider(new GeminiApi('k', f.fetchImpl), { health, hedgeAfterMs: 5 });
+  // A frozen clock: the winner never looks "slow" itself, however busy the CI machine is (the hedge timer is real).
+  const router = new GeminiChatProvider(new GeminiApi('k', f.fetchImpl), {
+    health,
+    hedgeAfterMs: 5,
+    now: () => 1_000_000,
+  });
   const res = await router.create({ messages: [{ role: 'user', content: 'what is in this chart?' }], score: 6 });
   assert.equal(res.choices[0]!.message.content, 'quick answer from gemini-3.5-flash-lite');
   await new Promise((r) => setTimeout(r, 5));
