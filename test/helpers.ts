@@ -14,12 +14,7 @@ export function makeConfig(env: Record<string, string> = {}): AppConfig {
 
 export function response(status: number, body: unknown): Response {
   const text = typeof body === 'string' ? body : JSON.stringify(body);
-  return {
-    ok: status < 400,
-    status,
-    json: () => Promise.resolve(typeof body === 'string' ? JSON.parse(body) : body),
-    text: () => Promise.resolve(text),
-  } as Response;
+  return new Response(text, { status });
 }
 
 /** A fetch that records calls and answers through `route`. */
