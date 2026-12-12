@@ -96,6 +96,7 @@ export const HISTORY_RANGES = {
 } as const;
 export type HistoryRange = keyof typeof HISTORY_RANGES;
 export const DEFAULT_HISTORY_RANGE: HistoryRange = '1mo';
+export const isHistoryRangeName = (value: string): value is HistoryRange => Object.hasOwn(HISTORY_RANGES, value);
 
 export type NewsLanguage = 'en' | 'he' | 'ar';
 

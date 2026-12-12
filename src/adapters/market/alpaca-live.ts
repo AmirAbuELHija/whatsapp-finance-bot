@@ -9,13 +9,19 @@
  */
 import { HttpClient } from '../http/http-client.js';
 import { UpstreamError } from '../../core/errors.js';
+import { UserInputError } from '../../core/errors.js';
 import type {
   BackupMarketData,
   BackupMarketRequest,
   BackupMarketSource,
+  PriceHistory,
   PricePoint,
+  Quote,
   SnapshotItem,
 } from '../../core/types.js';
+import { HISTORY_RANGES, isHistoryRangeName } from '../../config/reference-data.js';
+import { LIMITS } from '../../config/constants.js';
+import { annualizedVolatility, maxDrawdown } from './yahoo-market.js';
 import type { LivePrice, PriceFeed } from '../../services/tracker/price-feed.js';
 
 const BASE = 'https://data.alpaca.markets';
@@ -44,6 +50,44 @@ const STAND_INS: Record<string, { ticker: string; label: string }> = {
   'GC=F': { ticker: 'GLD', label: 'Gold (GLD fund)' },
 };
 const CRYPTO: Record<string, string> = { 'BTC-USD': 'BTC/USD' };
+
+const QUOTE_SOURCE = 'Alpaca (IEX exchange prices; backup while Yahoo is down)';
+const HISTORY_SOURCE = 'Alpaca closing prices (IEX; backup while Yahoo is down)';
+
+/** What Alpaca can price for a Yahoo symbol: a US stock / ETF, a crypto pair vs USD, or an ETF stand-in. */
+export function alpacaTarget(
+  symbol: string,
+): { kind: 'stock' | 'crypto'; ticker: string; name: string; standIn: boolean } | null {
+  const standIn = STAND_INS[symbol];
+  if (standIn)
+    return {
+      kind: 'stock',
+      ticker: standIn.ticker,
+      name: `${standIn.label}, ETF price, not the index level`,
+      standIn: true,
+    };
+  const crypto = /^([A-Z0-9]{2,10})-USD$/.exec(symbol);
+  if (crypto) return { kind: 'crypto', ticker: `${crypto[1] ?? ''}/USD`, name: symbol, standIn: false };
+  // US tickers; Yahoo writes share classes with "-" (BRK-B), Alpaca with "." (BRK.B).
+  if (/^[A-Z]{1,5}([.-][A-Z])?$/.test(symbol)) {
+    return { kind: 'stock', ticker: symbol.replace('-', '.'), name: symbol, standIn: false };
+  }
+  return null; // indexes without a stand-in, Tel Aviv (.TA), FX (=X), futures (=F) …
+}
+
+/** Calendar days of history to ask for, and the bar size, for each history range. */
+const RANGE_DAYS: Record<string, number> = {
+  '5d': 9,
+  '1mo': 31,
+  '3mo': 92,
+  '6mo': 183,
+  '1y': 366,
+  '2y': 731,
+  '5y': 1827,
+  '10y': 3653,
+  max: 3653,
+};
+const TIMEFRAME: Record<string, string> = { '1d': '1Day', '1wk': '1Week', '1mo': '1Month' };
 
 /** The New York calendar day of a timestamp (sessions are dated in New York time). */
 const nyDay = (iso: string) => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date(iso));
@@ -111,6 +155,91 @@ export class AlpacaLiveData implements BackupMarketSource, PriceFeed {
       trend,
       trendLabel: 'Nasdaq 100 (QQQ)',
       source: `Alpaca (live, ${this.options.feed ?? 'iex'})`,
+    };
+  }
+
+  /** A quote from Alpaca, for when Yahoo fails. Throws when Alpaca has nothing for the symbol. */
+  async quote(symbol: string): Promise<Quote> {
+    const target = alpacaTarget(symbol);
+    if (!target) throw new UserInputError(`The backup price source has no data for ${symbol}`);
+    const snaps =
+      target.kind === 'crypto'
+        ? await this.cryptoSnapshots([target.ticker])
+        : await this.stockSnapshots([target.ticker]);
+    const snap = snaps[target.ticker];
+    const item = toItem(target.ticker, target.name, snap);
+    if (item?.price == null) throw new UserInputError(`The backup price source has no price for ${symbol}`);
+    const sameSession = item.open != null;
+    const previousClose = item.change != null ? round(item.price - item.change) : null;
+    return {
+      symbol: target.standIn ? target.ticker : symbol,
+      name: target.name,
+      currency: 'USD',
+      price: item.price,
+      previousClose,
+      change: item.change,
+      changePct: item.changePct,
+      open: item.open ?? null,
+      dayHigh: sameSession ? (snap?.dailyBar?.h ?? null) : null,
+      dayLow: sameSession ? (snap?.dailyBar?.l ?? null) : null,
+      fiftyTwoWeekHigh: null,
+      fiftyTwoWeekLow: null,
+      exchange: target.kind === 'crypto' ? 'Alpaca crypto' : 'IEX',
+      marketTime: snap?.latestTrade?.t ?? null,
+      source: QUOTE_SOURCE,
+    };
+  }
+
+  /** Price history from Alpaca bars, for when Yahoo fails. Same ranges as Yahoo. */
+  async history(symbol: string, range: string): Promise<PriceHistory> {
+    const rng = range.toLowerCase();
+    if (!isHistoryRangeName(rng))
+      throw new UserInputError(`range must be one of: ${Object.keys(HISTORY_RANGES).join(', ')}`);
+    const target = alpacaTarget(symbol);
+    if (!target) throw new UserInputError(`The backup price source has no history for ${symbol}`);
+    const start =
+      rng === 'ytd'
+        ? `${new Date(this.now()).getUTCFullYear()}-01-01`
+        : new Date(this.now() - (RANGE_DAYS[rng] ?? 31) * DAY_MS).toISOString().slice(0, 10);
+    const timeframe = TIMEFRAME[HISTORY_RANGES[rng]] ?? '1Day';
+    const query = `symbols=${encodeURIComponent(target.ticker)}&timeframe=${timeframe}&start=${start}&limit=10000`;
+    const data = await this.get<{ bars?: Record<string, Bar[] | undefined> }>(
+      target.kind === 'crypto'
+        ? `/v1beta3/crypto/us/bars?${query}`
+        : `/v2/stocks/bars?${query}&adjustment=all&feed=${this.options.feed ?? 'iex'}`,
+    );
+    const bars = (data.bars?.[target.ticker] ?? []).filter((b) => b.t && b.c != null);
+    const first = bars[0];
+    const last = bars.at(-1);
+    if (!first || !last || bars.length < 2)
+      throw new UserInputError(`Not enough price history for ${symbol} over ${rng}`);
+    const closes = bars.map((b) => b.c ?? 0);
+    const startPrice = first.c ?? 0;
+    const endPrice = last.c ?? 0;
+    const step = Math.max(1, (bars.length - 1) / (LIMITS.chartPoints - 1));
+    const sampled =
+      bars.length <= LIMITS.chartPoints
+        ? bars
+        : Array.from({ length: LIMITS.chartPoints }, (_, i) => bars[Math.round(i * step)]).filter(
+            (b): b is Bar => b !== undefined,
+          );
+    return {
+      symbol: target.standIn ? target.ticker : symbol,
+      name: target.name,
+      currency: 'USD',
+      range: rng,
+      from: nyDay(first.t ?? ''),
+      to: nyDay(last.t ?? ''),
+      startPrice: round(startPrice),
+      endPrice: round(endPrice),
+      changePct: round((endPrice / startPrice - 1) * 100),
+      high: round(Math.max(...closes)),
+      low: round(Math.min(...closes)),
+      maxDrawdownPct: round(maxDrawdown(closes) * 100),
+      annualizedVolatilityPct: timeframe === '1Day' ? annualizedVolatility(closes) : null,
+      bars: bars.length,
+      points: sampled.map((b) => ({ date: nyDay(b.t ?? ''), close: round(b.c ?? 0) })),
+      source: HISTORY_SOURCE,
     };
   }
 
