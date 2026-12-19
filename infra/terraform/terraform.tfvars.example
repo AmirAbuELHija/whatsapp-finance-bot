@@ -3,3 +3,5 @@ project_id         = "my-whatsapp-bot-123456"
 github_repository  = "AmirAbuELHija/whatsapp-finance-bot"
 alert_email        = "you@example.com"
 admin_members      = ["user:you@example.com"]
+# Optional Grafana/Prometheus on the VM (127.0.0.1 only). Tight on e2-small; see infra/README.md.
+# enable_monitoring = true

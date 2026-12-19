@@ -44,21 +44,26 @@ curl localhost:9464/metrics
 
 ## Run it on the VM (GCP)
 
-The production VM runs the bot from a systemd unit, not Compose, and its firewall denies all
-inbound traffic — keep it that way. Two safe ways to use this stack there:
+Production does not use Compose: Terraform + cloud-init run the same stack on the VM as
+systemd-managed containers (`wfb-monitoring.service` → `infra/vm/run-monitoring.sh`),
+scraping the bot over a private Docker network (`wfb-monitoring`, bot alias `bot:9464`,
+no published host port). The config files in this directory are the single source of
+truth for both local Compose and the VM — Terraform embeds them into cloud-init, so
+editing them here, merging, applying Terraform and rebooting the VM is the rollout path
+(the Terraform workflow triggers on changes under this directory).
 
-1. **SSH tunnel (simplest):** run the monitoring profile on the VM with Docker, then from your
-   machine: `gcloud compute ssh wfb-bot --zone <zone> --tunnel-through-iap -- -L 3000:127.0.0.1:3000`
-   and open <http://127.0.0.1:3000>. Grafana is never exposed publicly.
-2. **Tailscale:** put the VM and your devices on a tailnet and bind Grafana to the Tailscale
-   interface instead of loopback. Still never `0.0.0.0` on a public interface.
+It is **off by default** (`enable_monitoring` Terraform variable /
+`ENABLE_MONITORING` GitHub repo variable). Enable steps, the Grafana password secret,
+the IAP SSH tunnel to reach Grafana, the memory budget on e2-small, and how to disable
+it are in `infra/README.md` (“Monitoring dashboard”). Grafana/Prometheus/Alertmanager
+bind to `127.0.0.1` on the VM and the firewall opens nothing for them — never publish
+them to the internet; use the tunnel or Tailscale.
 
-Resource note: Prometheus + Grafana + node-exporter + Alertmanager are capped at ~1.25 GB total
-in Compose, with Prometheus retention capped at 14 days / 512 MB. On the 2 GB e2-small that is
-tight next to the bot and Chromium — watch the memory panel, consider the e2-medium, or run
-Prometheus/Grafana on another machine and scrape the bot through the tunnel/tailnet.
-The existing GCP email alerts (`infra/terraform/monitoring.tf`: no heartbeat, logged out /
-code 440) keep working either way and remain the paging path until Alertmanager has a receiver.
+On the VM the caps are tighter than local Compose (640 MB total, Prometheus retention
+7 days / 256 MB) and `run-bot.sh` shrinks the bot's memory limit to reserve room, so the
+dashboard cannot starve the bot/Chromium. The GCP email alerts
+(`infra/terraform/monitoring.tf`: no heartbeat, logged out / code 440) remain the paging
+path until Alertmanager has a real receiver.
 
 ## Configuration
 
@@ -67,8 +72,8 @@ code 440) keep working either way and remain the paging path until Alertmanager 
 | `METRICS_ENABLED` | `true` | Serve `/healthz` `/readyz` `/metrics` |
 | `METRICS_HOST` | `127.0.0.1` | Bind address (Compose sets `0.0.0.0` inside the container network only) |
 | `METRICS_PORT` | `9464` | Metrics/health port |
-| `GRAFANA_ADMIN_USER` | `admin` | Grafana admin user (Compose) |
-| `GRAFANA_ADMIN_PASSWORD` | — (required) | Grafana admin password; Compose refuses to start monitoring without it |
+| `GRAFANA_ADMIN_USER` | `admin` | Grafana admin user (Compose; VM always uses `admin`) |
+| `GRAFANA_ADMIN_PASSWORD` | — (required) | Grafana admin password for Compose; on the VM it comes from the `wfb-grafana-admin-password` Secret Manager secret |
 
 Grafana anonymous access and sign-up are disabled in Compose. Change the admin password after
 first login, and treat the Grafana volume as sensitive (it holds the admin account).

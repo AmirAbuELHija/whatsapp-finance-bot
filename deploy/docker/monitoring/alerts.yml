@@ -11,7 +11,7 @@ groups:
           severity: critical
         annotations:
           summary: 'WhatsApp finance bot is not reachable for scraping'
-          description: 'Prometheus cannot scrape bot:9464 for 2 minutes. The process may be down or wedged. Check `docker compose ps` and the bot logs.'
+          description: 'Prometheus cannot scrape bot:9464 for 2 minutes. The process may be down or wedged. Check the bot container/service and its logs.'
 
       - alert: WhatsAppDisconnected
         expr: whatsapp_connected == 0

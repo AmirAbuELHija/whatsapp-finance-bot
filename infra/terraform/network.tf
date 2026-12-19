@@ -21,6 +21,8 @@ resource "google_compute_subnetwork" "this" {
 }
 
 # Explicit deny-all for inbound traffic (lowest priority), so the intent is visible and audited.
+# Grafana/Prometheus/Alertmanager (var.enable_monitoring) get NO firewall rule on purpose:
+# they bind to 127.0.0.1 on the VM and are reached only through the IAP SSH tunnel below.
 resource "google_compute_firewall" "deny_all_ingress" {
   name      = "${var.name}-deny-all-ingress"
   network   = google_compute_network.this.id
