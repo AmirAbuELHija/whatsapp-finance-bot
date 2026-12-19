@@ -14,6 +14,7 @@ import qrcode from 'qrcode-terminal';
 import { CACHE_TTL_MS, LIMITS, TIMING, WHATSAPP } from '../../config/constants.js';
 import { TtlCache } from '../../core/cache/ttl-cache.js';
 import { messageOf } from '../../core/errors.js';
+import { metrics } from '../../core/metrics.js';
 
 export interface WhatsAppOptions {
   authDir: string;
@@ -129,6 +130,7 @@ export async function startWhatsApp(options: WhatsAppOptions): Promise<WhatsAppC
       if (qr) void showLinkCode(sock, qr);
       if (connection === 'open') {
         open = true;
+        metrics.whatsappConnected(true);
         lastOpenAt = Date.now();
         retryDelay = TIMING.reconnectInitialMs;
         logger.info(
@@ -139,15 +141,18 @@ export async function startWhatsApp(options: WhatsAppOptions): Promise<WhatsAppC
       if (connection === 'close') {
         if (open) lastOpenAt = Date.now();
         open = false;
+        metrics.whatsappConnected(false);
       }
       if (connection === 'close' && !closed) {
         const code = (lastDisconnect?.error as { output?: { statusCode?: number } } | undefined)?.output?.statusCode;
         if (code === DisconnectReason.loggedOut) {
+          metrics.whatsappDisconnect('logged_out');
           logger.error(`Logged out from WhatsApp. Delete the "${authDir}" folder and start again to re-link.`);
           options.onFatal('logged-out');
           return;
         }
         if (code === DisconnectReason.connectionReplaced) {
+          metrics.whatsappDisconnect('replaced');
           // Reconnecting would just kick the other copy off and start a loop.
           logger.error(
             'Another copy of the bot is connected with the same WhatsApp login (code 440). ' +
@@ -156,6 +161,8 @@ export async function startWhatsApp(options: WhatsAppOptions): Promise<WhatsAppC
           options.onFatal('replaced');
           return;
         }
+        metrics.whatsappDisconnect('other');
+        metrics.whatsappReconnect();
         logger.warn({ code }, `Connection closed, reconnecting in ${retryDelay / 1000}s`);
         setTimeout(() => {
           // 405 = "client too old": WhatsApp stopped accepting our Web version. Look up the live one first.

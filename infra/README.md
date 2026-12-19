@@ -87,7 +87,7 @@ From now on: open a pull request → checks + Terraform plan as a comment → me
 
 ### Link WhatsApp from scratch (no session to move)
 
-Put `WHATSAPP_PAIRING_NUMBER=9725…` in `.env`, upload it, restart, then read the code from the logs:
+Put `PAIRING_NUMBER=9725…` in `.env`, upload it, restart, then read the code from the logs:
 `gcloud logging read 'resource.type="gce_instance" AND "Pairing code"' --limit 1`.
 On the phone: WhatsApp → Linked devices → Link a device → *Link with phone number instead*.
 

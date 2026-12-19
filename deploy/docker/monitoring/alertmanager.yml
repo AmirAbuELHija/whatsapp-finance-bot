@@ -1,0 +1,21 @@
+# Alertmanager config. The default receiver intentionally sends nothing: alerts are visible in
+# Prometheus/Grafana/Alertmanager (127.0.0.1:9093) and the GCP email alerts in
+# infra/terraform/monitoring.tf remain the paging path until you wire a receiver here.
+#
+# To get notified, replace the `null` receiver with e.g. an email or Telegram receiver and put
+# the credentials in a file/secret — never commit real tokens or passwords to this repo.
+# Docs: https://prometheus.io/docs/alerting/latest/configuration/
+route:
+  receiver: 'null'
+  group_by: ['alertname', 'severity']
+  group_wait: 30s
+  group_interval: 5m
+  repeat_interval: 4h
+  routes:
+    - matchers:
+        - severity="critical"
+      receiver: 'null'
+      repeat_interval: 1h
+
+receivers:
+  - name: 'null'

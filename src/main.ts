@@ -8,6 +8,8 @@ import { ConfigError } from './core/errors.js';
 import { startWhatsApp, type WhatsAppConnection } from './adapters/whatsapp/baileys-connection.js';
 import { BaileysTransport } from './adapters/whatsapp/baileys-transport.js';
 import { toInboundMessage } from './adapters/whatsapp/message-content.js';
+import { startMetricsServer } from './adapters/monitoring/metrics-server.js';
+import { metrics } from './core/metrics.js';
 
 async function main(): Promise<void> {
   const envFile = loadEnvFile();
@@ -50,8 +52,18 @@ async function main(): Promise<void> {
   );
 
   const state: { connection?: WhatsAppConnection } = {};
+  const metricsServer = config.monitoring.enabled
+    ? startMetricsServer({
+        host: config.monitoring.host,
+        port: config.monitoring.port,
+        isReady: () => state.connection?.isOpen ?? false,
+        logger,
+      })
+    : undefined;
+  metrics.whatsappConnected(false);
   const shutdown = (signal: string, code = 0): void => {
     logger.info({ signal }, 'Shutting down');
+    metricsServer?.close();
     app.autoSummary.stop();
     app.tracker.stop();
     state.connection?.close();
@@ -74,7 +86,15 @@ async function main(): Promise<void> {
     logger,
     onMessage: async (sock, raw) => {
       const message = toInboundMessage(raw);
-      if (message) await app.handler.handle(new BaileysTransport(sock), message);
+      if (!message) return;
+      const started = performance.now();
+      try {
+        await app.handler.handle(new BaileysTransport(sock), message);
+        metrics.messageHandled('success', (performance.now() - started) / 1000);
+      } catch (error) {
+        metrics.messageHandled('error', (performance.now() - started) / 1000);
+        throw error;
+      }
     },
     onFatal: (reason) => {
       // Exit code 3 = a person must act (re-link, or stop the other copy): service managers should not

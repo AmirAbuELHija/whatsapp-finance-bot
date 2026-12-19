@@ -4,6 +4,7 @@ import type { AppConfig } from '../../config/env.js';
 import { DEFAULT_IMAGE_QUESTION, quotedContext } from '../../config/prompts.js';
 import { RecentSet } from '../../core/cache/ttl-cache.js';
 import { AiProviderError, UserInputError, messageOf, statusOf } from '../../core/errors.js';
+import { metrics } from '../../core/metrics.js';
 import { escapeRegExp, languageFromWord } from '../../core/text/language.js';
 import { parseTrigger, userPart } from '../../core/text/trigger.js';
 import { extractYouTubeId } from '../../core/text/youtube-link.js';
@@ -159,6 +160,7 @@ export class MessageHandler {
     try {
       await this.process(transport, message);
     } catch (error) {
+      metrics.messageError();
       this.deps.logger.error({ error: messageOf(error) }, 'message handler failed');
     }
   }

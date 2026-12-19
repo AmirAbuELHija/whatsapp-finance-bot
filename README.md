@@ -71,6 +71,19 @@ While connected, the bot logs a `heartbeat` every 5 minutes, and exits if WhatsA
 15 minutes so the service manager restarts it. Exit code 3 means a person must act (logged out, or another
 copy is running), so services should not restart it in a loop.
 
+**Monitoring dashboard:** the bot serves `/healthz`, `/readyz` and Prometheus `/metrics` on port 9464
+(loopback by default). With Docker, add the monitoring profile for Prometheus + Grafana + node-exporter +
+Alertmanager, all bound to `127.0.0.1` only:
+
+```bash
+GRAFANA_ADMIN_PASSWORD='choose-a-strong-password' \
+  docker compose -f deploy/docker/docker-compose.yml --profile monitoring up -d
+# Grafana: http://127.0.0.1:3000  (dashboard: "WhatsApp Finance Bot")
+```
+
+See [`deploy/docker/monitoring/README.md`](deploy/docker/monitoring/README.md) for panels, alerts,
+safe access on a server (SSH tunnel / Tailscale) and runbook basics.
+
 ## Using the bot
 
 **Ask in your own words:** `@bot what's moving the market today?`, `@bot מה המצב של טבע?`, `@bot explain inflation simply`.
@@ -139,6 +152,7 @@ All settings live in `.env` (see [`.env.example`](.env.example) for every option
 | `MASSIVE_API_KEY` | — | Optional last-close backup for `@bot summary` (massive.com, formerly Polygon.io; free plan) |
 | `CHROMIUM_PATH` | auto | Chromium/Chrome that draws the summary pictures; `off` = always use the built-in SVG version |
 | `LOG_LEVEL` / `TIMEZONE` | `info` / `Asia/Jerusalem` | Logging / times in replies |
+| `METRICS_ENABLED` / `METRICS_HOST` / `METRICS_PORT` | `true` / `127.0.0.1` / `9464` | Prometheus `/metrics` + `/healthz` + `/readyz` endpoints |
 
 Technical constants (endpoints, timeouts, cache lifetimes, limits) are in [`src/config/constants.ts`](src/config/constants.ts); ticker aliases, currencies and news feeds in [`src/config/reference-data.ts`](src/config/reference-data.ts); every AI prompt in [`src/config/prompts.ts`](src/config/prompts.ts).
 
