@@ -15,6 +15,8 @@ readonly AUTH_DIR_HOST="${STATE_DIR}/auth"
 readonly RUN_DIR=/run/wfb
 # Private Docker network shared by the bot and the monitoring stack (no host ports
 # for the bot; Grafana/Prometheus/Alertmanager bind to 127.0.0.1 only).
+# Used by run-bot.sh and run-monitoring.sh, which source this file.
+# shellcheck disable=SC2034
 readonly MONITORING_NETWORK=wfb-monitoring
 readonly METADATA=http://metadata.google.internal/computeMetadata/v1
 readonly BACKUP_OBJECT=auth%2Flatest.tar.gz

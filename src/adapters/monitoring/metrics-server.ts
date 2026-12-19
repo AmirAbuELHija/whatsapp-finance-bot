@@ -43,10 +43,10 @@ export function startMetricsServer(options: MetricsServerOptions): Server {
     options.logger?.error({ error: String(error) }, 'metrics server failed');
   });
   server.listen(options.port, options.host, () => {
-    options.logger?.info(
-      { host: options.host, port: options.port },
-      'metrics server listening (/healthz /readyz /metrics)',
-    );
+    // No host/port values in the log: they come from the environment, and CodeQL
+    // (correctly, by its rules) treats logging env-derived values as clear-text
+    // logging of sensitive information.
+    options.logger?.info('metrics server listening (/healthz /readyz /metrics)');
   });
   // Monitoring must never keep an otherwise-finished process alive on its own.
   server.unref();
