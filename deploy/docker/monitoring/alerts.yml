@@ -1,0 +1,86 @@
+# Alert rules for the WhatsApp finance bot. Notifications go through Alertmanager
+# (deploy/docker/monitoring/alertmanager.yml) — wire a real receiver there, or keep using
+# the GCP email alerts in infra/terraform/monitoring.tf as the paging path.
+groups:
+  - name: whatsapp-finance-bot
+    rules:
+      - alert: BotDown
+        expr: up{job="whatsapp-finance-bot"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: 'WhatsApp finance bot is not reachable for scraping'
+          description: 'Prometheus cannot scrape bot:9464 for 2 minutes. The process may be down or wedged. Check the bot container/service and its logs.'
+
+      - alert: WhatsAppDisconnected
+        expr: whatsapp_connected == 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: 'Bot is disconnected from WhatsApp'
+          description: 'whatsapp_connected has been 0 for 5 minutes. It may reconnect on its own; if it persists, check for a logout or a second copy using the same login (code 440).'
+
+      - alert: WhatsAppLoggedOut
+        expr: increase(whatsapp_logouts_total[15m]) > 0
+        labels:
+          severity: critical
+        annotations:
+          summary: 'WhatsApp logged the bot out'
+          description: "A person must re-link the bot (see infra/README.md, 'Link WhatsApp'). The process exits with code 3 and will not restart in a loop."
+
+      - alert: HighMessageErrorRate
+        expr: |
+          sum(rate(bot_message_errors_total[10m]))
+            / clamp_min(sum(rate(bot_messages_handled_total[10m])), 0.001) > 0.2
+          and sum(rate(bot_messages_handled_total[10m])) > 0.05
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'More than 20% of messages are failing'
+          description: 'Message handling errors are above 20% over 10 minutes. Check AI provider quota/keys and the bot logs.'
+
+      - alert: HighMessageLatency
+        expr: |
+          histogram_quantile(0.95, sum(rate(bot_message_handling_seconds_bucket[10m])) by (le)) > 30
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'p95 message handling latency above 30s'
+          description: 'Answers are getting slow — usually an AI or market-data provider. Check the provider panels on the dashboard.'
+
+      - alert: ProviderErrors
+        expr: |
+          sum(rate(bot_provider_requests_total{result="error"}[10m])) by (kind, provider)
+            / clamp_min(sum(rate(bot_provider_requests_total{result=~"success|error"}[10m])) by (kind, provider), 0.001) > 0.5
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'A provider is failing most requests'
+          description: '{{ $labels.kind }} provider {{ $labels.provider }} is erroring on over half its requests for 15 minutes (quota, key, or outage).'
+
+  - name: host
+    rules:
+      - alert: DiskFillingUp
+        expr: |
+          100 * (1 - node_filesystem_avail_bytes{mountpoint="/", fstype!~"tmpfs|overlay"}
+            / node_filesystem_size_bytes{mountpoint="/", fstype!~"tmpfs|overlay"}) > 85
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Root disk above 85% full'
+          description: 'The VM disk is filling up. Check Docker images/volumes and Prometheus retention before it hits 100% and takes the bot down.'
+
+      - alert: HostMemoryPressure
+        expr: 100 * (1 - node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes) > 90
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Host memory above 90% used'
+          description: 'Memory pressure on the small VM can OOM-kill the bot or Chromium. Check the dashboard memory panel.'

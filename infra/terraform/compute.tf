@@ -31,16 +31,34 @@ locals {
   image_repo    = "${local.registry_host}/${var.project_id}/${google_artifact_registry_repository.this.repository_id}/bot"
 
   vm_files = {
-    for f in ["common.sh", "run-bot.sh", "backup-auth.sh", "deploy-watcher.sh"] :
+    for f in ["common.sh", "run-bot.sh", "run-monitoring.sh", "backup-auth.sh", "deploy-watcher.sh"] :
     f => file("${path.module}/../vm/${f}")
   }
 
+  # Monitoring config is shared with the local Compose profile: deploy/docker/monitoring/
+  # is the single source of truth, delivered to the VM through cloud-init (no SSH steps).
+  # Changing these files changes user-data, so it reaches the VM on the next reboot
+  # after a Terraform apply — same rollout path as infra/vm/* scripts.
+  monitoring_files = {
+    for f in [
+      "prometheus.yml",
+      "alerts.yml",
+      "alertmanager.yml",
+      "grafana/provisioning/datasources/prometheus.yml",
+      "grafana/provisioning/dashboards/dashboards.yml",
+      "grafana/dashboards/whatsapp-finance-bot.json",
+    ] : f => file("${path.module}/../../deploy/docker/monitoring/${f}")
+  }
+
   cloud_init = templatefile("${path.module}/../vm/cloud-init.yaml.tftpl", {
-    project_id    = var.project_id
-    secret_name   = google_secret_manager_secret.bot_env.secret_id
-    bucket        = google_storage_bucket.backups.name
-    registry_host = local.registry_host
-    files         = local.vm_files
+    project_id          = var.project_id
+    secret_name         = google_secret_manager_secret.bot_env.secret_id
+    bucket              = google_storage_bucket.backups.name
+    registry_host       = local.registry_host
+    monitoring_enabled  = var.enable_monitoring
+    grafana_secret_name = google_secret_manager_secret.grafana_admin_password.secret_id
+    files               = local.vm_files
+    monitoring_files    = local.monitoring_files
   })
 }
 
@@ -106,6 +124,7 @@ resource "google_compute_instance" "bot" {
   depends_on = [
     google_project_iam_member.vm,
     google_secret_manager_secret_iam_member.vm_reads_env,
+    google_secret_manager_secret_iam_member.vm_reads_grafana_password,
     google_storage_bucket_iam_member.vm_backups,
     google_artifact_registry_repository_iam_member.vm_pulls,
   ]

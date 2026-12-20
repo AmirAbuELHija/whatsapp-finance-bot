@@ -61,6 +61,12 @@ variable "admin_members" {
   default     = []
 }
 
+variable "enable_monitoring" {
+  description = "Run Prometheus + Grafana + node-exporter + Alertmanager on the VM (127.0.0.1 only, reach Grafana via an IAP SSH tunnel). Default off: the stack is capped at ~640 MB and the bot's memory limit shrinks to make room, which is tight on e2-small next to Chromium — e2-medium is the comfortable size with monitoring on. Set the Grafana admin password secret version before enabling (see infra/README.md)."
+  type        = bool
+  default     = false
+}
+
 variable "alert_email" {
   description = "Where to send alerts (bot down, logged out, budget). Empty = no alerts."
   type        = string

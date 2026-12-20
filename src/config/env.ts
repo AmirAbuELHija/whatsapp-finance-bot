@@ -20,6 +20,8 @@ const DEFAULTS = {
   rateLimitPerMinute: 6,
   historyTurns: 6,
   authDir: './auth',
+  metricsHost: '127.0.0.1',
+  metricsPort: 9464,
   logLevel: 'info',
   timezone: 'Asia/Jerusalem',
 } as const;
@@ -141,6 +143,16 @@ const EnvSchema = z.object({
     z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default(DEFAULTS.logLevel),
   ),
   TIMEZONE: text(DEFAULTS.timezone),
+  /** Prometheus /healthz /readyz /metrics server. On by default, loopback only unless set otherwise. */
+  METRICS_ENABLED: flag(true),
+  METRICS_HOST: text(DEFAULTS.metricsHost),
+  METRICS_PORT: positiveNumber(DEFAULTS.metricsPort, { integer: true }).transform((v, ctx) => {
+    if (v > 65_535) {
+      ctx.addIssue({ code: 'custom', message: `must be a port between 0 and 65535, got "${v}"` });
+      return z.NEVER;
+    }
+    return v;
+  }),
 });
 
 export type MainAI = 'gemini' | 'groq';
@@ -197,6 +209,7 @@ export interface AppConfig {
   massiveApiKey: string;
   alpaca: { keyId: string; secretKey: string; feed: string };
   logLevel: string;
+  monitoring: { enabled: boolean; host: string; port: number };
 }
 
 /** Parses and validates the environment. Throws ConfigError listing every problem at once. */
@@ -253,6 +266,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     massiveApiKey: e.MASSIVE_API_KEY,
     alpaca: { keyId: e.ALPACA_KEY_ID, secretKey: e.ALPACA_SECRET_KEY, feed: e.ALPACA_FEED },
     logLevel: e.LOG_LEVEL,
+    monitoring: { enabled: e.METRICS_ENABLED, host: e.METRICS_HOST, port: e.METRICS_PORT },
   };
 }
 

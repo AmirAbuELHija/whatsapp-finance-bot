@@ -1,4 +1,9 @@
 # Run from the project root:  docker compose -f deploy/docker/docker-compose.yml up -d
+# With monitoring (Prometheus + Grafana + node-exporter + Alertmanager):
+#   GRAFANA_ADMIN_PASSWORD='choose-a-strong-password' \
+#     docker compose -f deploy/docker/docker-compose.yml --profile monitoring up -d
+# Grafana then listens on http://127.0.0.1:3000 (loopback only — use an SSH tunnel or Tailscale
+# to reach it on a server; never publish it to the internet). See deploy/docker/monitoring/README.md.
 services:
   bot:
     build: ../..
@@ -6,6 +11,10 @@ services:
     env_file: ../../.env
     environment:
       AUTH_DIR: /app/auth
+      # Metrics/health endpoints: reachable on the Compose network for Prometheus scraping.
+      # No host port is published for the bot, so this is not exposed outside Docker.
+      METRICS_HOST: 0.0.0.0
+      METRICS_PORT: '9464'
     volumes:
       - wa-auth:/app/auth
     restart: unless-stopped
@@ -19,5 +28,101 @@ services:
     security_opt:
       - no-new-privileges:true
 
+  prometheus:
+    profiles: ['monitoring']
+    image: prom/prometheus:v3.13.7
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      # Small-VM friendly: two weeks of history, hard size cap.
+      - --storage.tsdb.retention.time=14d
+      - --storage.tsdb.retention.size=512MB
+      - --web.enable-lifecycle
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./monitoring/alerts.yml:/etc/prometheus/alerts.yml:ro
+      - prometheus-data:/prometheus
+    ports:
+      - '127.0.0.1:9090:9090'
+    restart: unless-stopped
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 512m
+    depends_on:
+      - bot
+      - node-exporter
+      - alertmanager
+
+  alertmanager:
+    profiles: ['monitoring']
+    image: prom/alertmanager:v0.35.1
+    command:
+      - --config.file=/etc/alertmanager/alertmanager.yml
+      - --storage.path=/alertmanager
+    volumes:
+      - ./monitoring/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      - alertmanager-data:/alertmanager
+    ports:
+      - '127.0.0.1:9093:9093'
+    restart: unless-stopped
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 128m
+
+  grafana:
+    profiles: ['monitoring']
+    image: grafana/grafana:13.4.0
+    environment:
+      # No anonymous access, no self-signup; the admin password must be supplied by the operator.
+      GF_AUTH_ANONYMOUS_ENABLED: 'false'
+      GF_USERS_ALLOW_SIGN_UP: 'false'
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?Set GRAFANA_ADMIN_PASSWORD before starting the monitoring profile}
+      GF_ANALYTICS_REPORTING_ENABLED: 'false'
+      GF_ANALYTICS_CHECK_FOR_UPDATES: 'false'
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    ports:
+      - '127.0.0.1:3000:3000'
+    restart: unless-stopped
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 512m
+    depends_on:
+      - prometheus
+
+  node-exporter:
+    profiles: ['monitoring']
+    image: prom/node-exporter:v1.13.1
+    command:
+      - --path.procfs=/host/proc
+      - --path.sysfs=/host/sys
+      - --path.rootfs=/rootfs
+      - --collector.filesystem.mount-points-exclude=^/(sys|proc|dev|host|etc)($$|/)
+    volumes:
+      - /proc:/host/proc:ro
+      - /sys:/host/sys:ro
+      - /:/rootfs:ro
+    restart: unless-stopped
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 128m
+
 volumes:
   wa-auth:
+  prometheus-data:
+  alertmanager-data:
+  grafana-data:

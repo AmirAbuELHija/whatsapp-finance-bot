@@ -10,6 +10,7 @@ import {
 import { parseMarketStory } from '../summary/market-story.js';
 import { HeuristicRater, type RequestRater } from '../../core/ai/request-rating.js';
 import { AiProviderError, messageOf, statusOf } from '../../core/errors.js';
+import { metrics } from '../../core/metrics.js';
 import { stripNamePrefix } from '../../core/text/name-prefix.js';
 import type {
   ChatMessage,
@@ -243,8 +244,11 @@ export class ChatAgent {
     let lastError: unknown;
     for (const [i, provider] of providers.entries()) {
       try {
-        return await provider.create(request);
+        const response = await provider.create(request);
+        metrics.providerRequest('ai', provider.name, 'success');
+        return response;
       } catch (error) {
+        metrics.providerRequest('ai', provider.name, 'error');
         lastError = error;
         if (i < providers.length - 1)
           logger?.warn(

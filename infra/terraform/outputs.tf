@@ -15,6 +15,11 @@ output "secret" {
   value = google_secret_manager_secret.bot_env.secret_id
 }
 
+output "monitoring" {
+  description = "Grafana/Prometheus are never public (127.0.0.1 on the VM only); reach them through an IAP SSH tunnel."
+  value       = var.enable_monitoring ? "enabled: gcloud compute ssh ${google_compute_instance.bot.name} --zone ${var.zone} --tunnel-through-iap -- -L 3000:127.0.0.1:3000 -L 9090:127.0.0.1:9090, then open http://127.0.0.1:3000 (password secret: ${google_secret_manager_secret.grafana_admin_password.secret_id}). Reboot the VM after applying cloud-init changes." : "disabled: set enable_monitoring = true, add a version to the ${google_secret_manager_secret.grafana_admin_password.secret_id} secret, apply, then reboot the VM."
+}
+
 output "github_variables" {
   description = "Set these as GitHub repository variables (Settings → Secrets and variables → Actions → Variables). None of them is secret."
   value = {

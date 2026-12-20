@@ -20,7 +20,9 @@ GitHub Actions with keyless authentication. Nothing listens on the internet; sec
 │     switch→verify→       │             │   ├ whatsapp-bot.service: read-only, non-root,       │
 │     auto-rollback        │             │   │   no capabilities, memory/pid limits             │
 └──────────────────────────┘             │   ├ .env from Secret Manager → RAM only (/run)       │
-                                          │   └ session backup every 6h → versioned bucket       │
+                                          │   ├ session backup every 6h → versioned bucket       │
+                                          │   └ optional (enable_monitoring): Prometheus/Grafana │
+                                          │     on a private Docker network, 127.0.0.1 only     │
                                           │  Firewall: deny all inbound (SSH only via IAP)       │
                                           │  Cloud Logging + alerts: no heartbeat 25 min,        │
                                           │   logged out / code 440 → email                      │
@@ -32,6 +34,7 @@ GitHub Actions with keyless authentication. Nothing listens on the internet; sec
 | Infrastructure | `infra/terraform/` (network, VM, registry, secret, bucket, OIDC, IAM, monitoring) |
 | VM boot config | `infra/vm/` (cloud-init + systemd units + scripts) |
 | Pipelines | `.github/workflows/` (`ci`, `security`, `terraform`, `deploy`) |
+| Monitoring (optional) | `deploy/docker/monitoring/` config, run on the VM by `infra/vm/run-monitoring.sh` |
 | One-time scripts | `infra/bootstrap.sh`, `infra/upload-config.sh`, `infra/upload-session.sh` |
 
 ## Cost
@@ -87,7 +90,7 @@ From now on: open a pull request → checks + Terraform plan as a comment → me
 
 ### Link WhatsApp from scratch (no session to move)
 
-Put `WHATSAPP_PAIRING_NUMBER=9725…` in `.env`, upload it, restart, then read the code from the logs:
+Put `PAIRING_NUMBER=9725…` in `.env`, upload it, restart, then read the code from the logs:
 `gcloud logging read 'resource.type="gce_instance" AND "Pairing code"' --limit 1`.
 On the phone: WhatsApp → Linked devices → Link a device → *Link with phone number instead*.
 
@@ -97,11 +100,54 @@ Exit code 3 means a person must act, so the service doesn't restart in a loop (y
 - **Logged out**: re-link (above), after deleting the old session: `sudo rm -rf /var/lib/wfb/auth/*`.
 - **Code 440**: another copy (e.g. on your Mac) uses the same login. Stop it, then restart the bot.
 
+### Monitoring dashboard (Grafana + Prometheus, optional)
+
+Off by default. When enabled, Prometheus scrapes the bot over a private Docker network
+(`wfb-monitoring`, bot alias `bot:9464`, no published host port) and Grafana serves the
+provisioned **WhatsApp Finance Bot** dashboard. Config is the same
+`deploy/docker/monitoring/` files the local Compose profile uses, delivered to the VM by
+cloud-init — edit them in git, merge, let Terraform apply, then reboot the VM.
+
+Enable it:
+
+1. Set the Grafana admin password (Terraform creates the empty secret either way):
+   ```bash
+   printf '%s' 'a-long-random-password' | gcloud secrets versions add wfb-grafana-admin-password --project <project-id> --data-file=-
+   ```
+2. Turn it on: GitHub repo variable `ENABLE_MONITORING=true` (the Terraform workflow passes
+   it as `TF_VAR_enable_monitoring`), or `enable_monitoring = true` in `terraform.tfvars`
+   for local applies. Merge/apply through the normal Terraform pipeline.
+3. Reboot the VM so cloud-init writes the new units/config:
+   `gcloud compute instances reset wfb-bot --zone us-central1-a`
+4. Open Grafana through an IAP tunnel (it binds to `127.0.0.1` only; the firewall still
+   denies all inbound, and no rule opens 3000/9090/9093):
+   ```bash
+   gcloud compute ssh wfb-bot --zone us-central1-a --tunnel-through-iap -- -L 3000:127.0.0.1:3000 -L 9090:127.0.0.1:9090
+   ```
+   Then <http://127.0.0.1:3000>, user `admin`, password from step 1.
+
+**Memory budget:** the stack is capped at 640 MB total (Prometheus 256, Grafana 256,
+Alertmanager 64, node-exporter 64; Prometheus keeps 7 days / 256 MB on the VM). When
+monitoring is on, `run-bot.sh` reserves room for it, so the bot's limit drops from ~1.6 GB
+to ~900 MB on e2-small — workable, but Chromium summary pictures have less headroom.
+`machine_type = "e2-medium"` is the comfortable size with monitoring on.
+
+**Alerts:** Alertmanager's default receiver sends nothing, so the Cloud Monitoring email
+alerts above (no heartbeat, logged out / code 440) remain the paging path and there is no
+double-paging. Prometheus rules (bot down, disconnected, error rate, latency, provider
+errors, disk, memory) are visible in Grafana/Alertmanager until you wire a receiver in
+`deploy/docker/monitoring/alertmanager.yml` (credentials in a secret, never in git).
+
+**Disable / roll back:** set `ENABLE_MONITORING=false`, apply, reboot. The unit is disabled
+and the containers stopped; data stays in `/var/lib/wfb/monitoring` on the boot disk, and
+bot deploys never touch it. Bot image deploys also never prune the monitoring images.
+
+
 ## Security notes
 
 - **No keys anywhere**: GitHub gets 1-hour Google tokens through OIDC, and only for this repository.
   `terraform apply` and deploys work only from `main` and wait for approval in the `production` environment.
-- **Least privilege**: the VM can read one secret, pull images, write logs and its own backup bucket; the deployer
+- **Least privilege**: the VM can read its two secrets (bot `.env`, Grafana password), pull images, write logs and its own backup bucket; the deployer
   can only push images and change the VM's metadata; PR plans run read-only.
 - **No inbound ports**: deploys go through instance metadata, admin SSH only through IAP with OS Login.
 - **Hardened runtime**: Shielded VM, auto-updating Container-Optimized OS, read-only container, non-root,

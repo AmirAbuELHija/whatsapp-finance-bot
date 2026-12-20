@@ -56,7 +56,7 @@ terraform -chdir="$TF_DIR" apply
 
 step "Budget alert: ${BUDGET_USD} USD/month, counted before credits"
 billing="$(gcloud billing projects describe "$PROJECT_ID" --format='value(billingAccountName)' | sed 's#billingAccounts/##')"
-if [[ -n "$billing" ]] && ! gcloud billing budgets list --billing-account="$billing" --format='value(displayName)' | grep -qx "wfb ${PROJECT_ID}"; then
+if [[ -n "$billing" ]] && ! grep -qx "wfb ${PROJECT_ID}" < <(gcloud billing budgets list --billing-account="$billing" --format='value(displayName)'); then
   number="$(gcloud projects describe "$PROJECT_ID" --format='value(projectNumber)')"
   gcloud billing budgets create --billing-account="$billing" --display-name="wfb ${PROJECT_ID}" \
     --budget-amount="${BUDGET_USD}USD" --filter-projects="projects/${number}" \
