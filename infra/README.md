@@ -126,10 +126,11 @@ Enable it:
    ```
    Then <http://127.0.0.1:3000>, user `admin`, password from step 1.
 
-**Memory budget:** the stack is capped at 640 MB total (Prometheus 256, Grafana 256,
-Alertmanager 64, node-exporter 64; Prometheus keeps 7 days / 256 MB on the VM). When
-monitoring is on, `run-bot.sh` reserves room for it, so the bot's limit drops from ~1.6 GB
-to ~900 MB on e2-small — workable, but Chromium summary pictures have less headroom.
+**Memory budget:** the stack is capped at 800 MB total (Grafana 512 — Grafana 13 needs it,
+at 256 it takes minutes to start — Prometheus 160, Alertmanager 64, node-exporter 64;
+Prometheus keeps 7 days / 256 MB on disk). When monitoring is on, `run-bot.sh` reserves room
+for it, so the bot's limit drops from ~1.6 GB to ~720 MB on e2-small — workable (the bot uses
+~130 MB, plus ~300 MB while Chromium draws a summary), but with little headroom.
 `machine_type = "e2-medium"` is the comfortable size with monitoring on.
 
 **Alerts:** Alertmanager's default receiver sends nothing, so the Cloud Monitoring email
