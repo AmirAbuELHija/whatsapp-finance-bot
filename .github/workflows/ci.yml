@@ -64,6 +64,40 @@ jobs:
           persist-credentials: false
       - run: shellcheck -x -P SCRIPTDIR -s bash infra/vm/*.sh infra/*.sh scripts/*.sh
 
+  monitoring:
+    name: Monitoring config (Prometheus, Alertmanager, Grafana, Compose)
+    runs-on: ubuntu-latest
+    env:
+      # Same pinned versions as deploy/docker/docker-compose.yml and infra/vm/run-monitoring.sh.
+      PROMETHEUS_IMAGE: prom/prometheus:v3.13.7
+      ALERTMANAGER_IMAGE: prom/alertmanager:v0.35.1
+      CONFIG: ${{ github.workspace }}/deploy/docker/monitoring
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Prometheus config and alert rules (promtool)
+        run: |
+          docker run --rm --entrypoint promtool \
+            -v "$CONFIG/prometheus.yml:/etc/prometheus/prometheus.yml:ro" \
+            -v "$CONFIG/alerts.yml:/etc/prometheus/alerts.yml:ro" \
+            "$PROMETHEUS_IMAGE" check config /etc/prometheus/prometheus.yml
+      - name: Alertmanager config (amtool)
+        run: |
+          docker run --rm --entrypoint amtool \
+            -v "$CONFIG/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro" \
+            "$ALERTMANAGER_IMAGE" check-config /etc/alertmanager/alertmanager.yml
+      - name: Grafana dashboard and provisioning parse
+        run: |
+          python3 -c "import json,sys; [json.load(open(f)) for f in sys.argv[1:]]" "$CONFIG"/grafana/dashboards/*.json
+          python3 -c "import yaml,sys; [yaml.safe_load(open(f)) for f in sys.argv[1:]]" \
+            "$CONFIG"/grafana/provisioning/*/*.yml
+      - name: Compose monitoring profile is valid
+        run: |
+          touch .env # the bot service reads ../../.env; empty is fine for a syntax check
+          GRAFANA_ADMIN_PASSWORD=ci-placeholder \
+            docker compose -f deploy/docker/docker-compose.yml --profile monitoring config --quiet
+
   docker:
     name: Docker image builds and passes the vulnerability scan
     runs-on: ubuntu-latest
