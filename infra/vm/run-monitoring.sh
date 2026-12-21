@@ -4,14 +4,20 @@
 # containers on a private Docker network shared with the bot — Container-Optimized OS has
 # no Compose, so this mirrors deploy/docker/docker-compose.yml's monitoring profile.
 # Config comes from /etc/wfb/monitoring (written by cloud-init from
-# deploy/docker/monitoring/ in the repo — the single source of truth for local and VM).
+# deploy/docker/monitoring/ in the repo — the single source of truth for local and VM) and is
+# copied to ${DATA_DIR}/config before the containers start. Containers never mount /etc/wfb:
+# Docker restarts them (--restart unless-stopped) before cloud-init has written /etc at boot, and
+# would create empty folders in place of the missing files, which breaks cloud-init's write_files
+# and with it the whole boot (bot included).
 # Nothing listens publicly: Grafana/Prometheus/Alertmanager bind to 127.0.0.1 only and
 # the firewall denies all inbound anyway; reach Grafana through an IAP SSH tunnel.
 # shellcheck source=common.sh
 source /etc/wfb/common.sh
 
-readonly CONFIG_DIR=/etc/wfb/monitoring
+readonly CONFIG_SRC=/etc/wfb/monitoring
 readonly DATA_DIR="${STATE_DIR}/monitoring"
+# On the boot disk, so the files a restarted container mounts always exist (never empty folders).
+readonly CONFIG_DIR="${DATA_DIR}/config"
 readonly CONTAINERS=(wfb-prometheus wfb-alertmanager wfb-node-exporter wfb-grafana)
 
 # Pinned to the same versions as deploy/docker/docker-compose.yml; bump both together.
@@ -20,8 +26,10 @@ readonly ALERTMANAGER_IMAGE=prom/alertmanager:v0.35.1
 readonly NODE_EXPORTER_IMAGE=prom/node-exporter:v1.13.1
 readonly GRAFANA_IMAGE=grafana/grafana:13.4.0
 
+# Removed, not just stopped: a stopped container would still come back by itself at the next boot.
 stop_stack() {
   docker stop --time 20 "${CONTAINERS[@]}" >/dev/null 2>&1 || true
+  docker rm -f "${CONTAINERS[@]}" >/dev/null 2>&1 || true
 }
 
 if [[ "${1:-}" == "stop" ]]; then
@@ -34,14 +42,24 @@ if [[ "${MONITORING_ENABLED}" != "true" ]]; then
   exit 0
 fi
 
+# Containers Docker restarted at boot still use the old files; remove them before replacing those.
+docker rm -f "${CONTAINERS[@]}" >/dev/null 2>&1 || true
+
 mkdir -p "${DATA_DIR}/prometheus" "${DATA_DIR}/alertmanager" "${DATA_DIR}/grafana" "${RUN_DIR}"
 chmod 700 "${RUN_DIR}" "${STATE_DIR}"
+
+# Fresh copy of this boot's config (written by cloud-init).
+rm -rf "${CONFIG_DIR}"
+cp -R "${CONFIG_SRC}" "${CONFIG_DIR}"
+chmod -R a+rX "${CONFIG_DIR}"
 # Container users: Prometheus/Alertmanager run as nobody (65534), Grafana as 472.
 chown 65534:65534 "${DATA_DIR}/prometheus" "${DATA_DIR}/alertmanager"
 chown 472:472 "${DATA_DIR}/grafana"
 
 # Grafana admin password from Secret Manager -> RAM-only file, mounted read-only.
 # Fails (and systemd retries) until a version exists; see infra/README.md "Monitoring".
+# A Grafana container Docker restarted at boot leaves an empty folder here: replace it.
+rm -rf "${RUN_DIR}/grafana-admin-password"
 fetch_secret "${GRAFANA_SECRET_NAME}" "${RUN_DIR}/grafana-admin-password" 472
 
 # Private network shared with the bot container (run-bot.sh joins it as alias "bot"
@@ -59,9 +77,8 @@ done
 # /var is mounted noexec on Container-Optimized OS); the bundled ones inside the image are enough.
 rm -rf "${DATA_DIR}/grafana/plugins"
 
-# Recreate from scratch so config changes delivered by cloud-init take effect on reboot.
-# Data lives in ${DATA_DIR} on the boot disk and survives this (and bot deploys).
-docker rm -f "${CONTAINERS[@]}" >/dev/null 2>&1 || true
+# Containers are recreated from scratch (removed above), so config changes delivered by
+# cloud-init take effect on reboot. Data lives in ${DATA_DIR} on the boot disk and survives.
 
 # Memory caps are deliberately tighter than the local Compose profile: on the 2 GB
 # e2-small the bot + Chromium come first (run-bot.sh reserves room for this stack).
