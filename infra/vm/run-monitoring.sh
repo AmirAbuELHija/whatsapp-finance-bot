@@ -47,12 +47,17 @@ fetch_secret "${GRAFANA_SECRET_NAME}" "${RUN_DIR}/grafana-admin-password" 472
 # Private network shared with the bot container (run-bot.sh joins it as alias "bot"
 # when monitoring is enabled). No host port is published for the bot's metrics.
 docker network inspect "${MONITORING_NETWORK}" >/dev/null 2>&1 ||
-  docker network create "${MONITORING_NETWORK}" >/dev/null
+  docker network create "${MONITORING_NETWORK}" >/dev/null 2>&1 ||
+  docker network inspect "${MONITORING_NETWORK}" >/dev/null # created at the same moment by the other script
 
 for image in "${PROMETHEUS_IMAGE}" "${ALERTMANAGER_IMAGE}" "${NODE_EXPORTER_IMAGE}" "${GRAFANA_IMAGE}"; do
   log "Pulling ${image}"
   docker pull --quiet "${image}"
 done
+
+# Plugins Grafana downloaded into its data folder on earlier starts can't run here (the boot disk's
+# /var is mounted noexec on Container-Optimized OS); the bundled ones inside the image are enough.
+rm -rf "${DATA_DIR}/grafana/plugins"
 
 # Recreate from scratch so config changes delivered by cloud-init take effect on reboot.
 # Data lives in ${DATA_DIR} on the boot disk and survives this (and bot deploys).
@@ -123,6 +128,9 @@ docker run -d --name wfb-grafana --network-alias grafana \
   -e GF_SECURITY_ADMIN_PASSWORD__FILE=/run/secrets/grafana-admin-password \
   -e GF_ANALYTICS_REPORTING_ENABLED=false \
   -e GF_ANALYTICS_CHECK_FOR_UPDATES=false \
+  -e GF_PLUGINS_PREINSTALL_DISABLED=true \
+  -e GF_PLUGINS_PLUGIN_ADMIN_ENABLED=false \
+  -e GF_PLUGINS_CHECK_FOR_PLUGIN_UPDATES=false \
   -v "${RUN_DIR}/grafana-admin-password:/run/secrets/grafana-admin-password:ro" \
   -v "${CONFIG_DIR}/grafana/provisioning:/etc/grafana/provisioning:ro" \
   -v "${CONFIG_DIR}/grafana/dashboards:/var/lib/grafana/dashboards:ro" \
@@ -131,7 +139,8 @@ docker run -d --name wfb-grafana --network-alias grafana \
 
 # Fail the unit (systemd retries) if Grafana/Prometheus don't come up, instead of
 # leaving a silently broken dashboard.
-for _ in $(seq 1 30); do
+# Grafana's first start on a small VM (database setup, dashboard index) can take over a minute.
+for _ in $(seq 1 90); do
   if curl -fsS http://127.0.0.1:9090/-/ready >/dev/null 2>&1 &&
     curl -fsS http://127.0.0.1:3000/api/health >/dev/null 2>&1; then
     log "Monitoring is up: Grafana http://127.0.0.1:3000 (SSH tunnel only), Prometheus http://127.0.0.1:9090"
@@ -139,5 +148,5 @@ for _ in $(seq 1 30); do
   fi
   sleep 2
 done
-log "Monitoring did not become ready in 60s; check: docker logs wfb-grafana / wfb-prometheus"
+log "Monitoring did not become ready in 180s; check: docker logs wfb-grafana / wfb-prometheus"
 exit 1

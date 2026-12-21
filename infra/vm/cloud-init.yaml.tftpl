@@ -114,10 +114,12 @@ write_files:
 runcmd:
   - systemctl daemon-reload
   - systemctl enable --now wfb-deploy-watcher.service wfb-backup.timer
+  # The bot starts first: monitoring must never delay or block it.
+  - systemctl start whatsapp-bot.service
 %{ if monitoring_enabled }
-  - systemctl enable --now wfb-monitoring.service
+  - systemctl enable wfb-monitoring.service
+  - systemctl start --no-block wfb-monitoring.service
 %{ else }
   - systemctl disable --now wfb-monitoring.service || true
   - /bin/bash /etc/wfb/run-monitoring.sh stop || true
 %{ endif }
-  - systemctl start whatsapp-bot.service

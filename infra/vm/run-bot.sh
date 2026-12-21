@@ -45,7 +45,8 @@ if [[ "${MONITORING_ENABLED}" == "true" ]]; then
   # No host port is published; real environment variables win over the .env file, so
   # these pin the metrics bind regardless of what the uploaded .env says.
   docker network inspect "${MONITORING_NETWORK}" >/dev/null 2>&1 ||
-    docker network create "${MONITORING_NETWORK}" >/dev/null
+    docker network create "${MONITORING_NETWORK}" >/dev/null 2>&1 ||
+  docker network inspect "${MONITORING_NETWORK}" >/dev/null # created at the same moment by the other script
   network_args=(
     --network "${MONITORING_NETWORK}" --network-alias bot
     -e METRICS_ENABLED=true -e METRICS_HOST=0.0.0.0 -e METRICS_PORT=9464
