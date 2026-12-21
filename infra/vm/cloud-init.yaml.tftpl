@@ -58,15 +58,12 @@ write_files:
       StartLimitIntervalSec=0
 
       [Service]
-      Type=oneshot
-      RemainAfterExit=yes
+      # Runs in the foreground while the containers run; systemd (not Docker) restarts them.
       ExecStart=/bin/bash /etc/wfb/run-monitoring.sh
       ExecStop=/bin/bash /etc/wfb/run-monitoring.sh stop
-      # Retry until the Grafana password secret exists and the images pull; the
-      # containers themselves restart via Docker (--restart unless-stopped).
-      Restart=on-failure
-      RestartSec=60
-      TimeoutStartSec=600
+      # Also retries until the Grafana password secret exists and the images pull.
+      Restart=always
+      RestartSec=30
       TimeoutStopSec=60
 
       [Install]
@@ -113,9 +110,11 @@ write_files:
 
 runcmd:
   - systemctl daemon-reload
-  - systemctl enable --now wfb-deploy-watcher.service wfb-backup.timer
-  # The bot starts first: monitoring must never delay or block it.
+  # The bot starts first, and nothing else may delay or block it: every other unit starts
+  # with --no-block (test/vm-policy.test.ts checks this order).
   - systemctl start whatsapp-bot.service
+  - systemctl enable wfb-deploy-watcher.service wfb-backup.timer
+  - systemctl start --no-block wfb-deploy-watcher.service wfb-backup.timer
 %{ if monitoring_enabled }
   - systemctl enable wfb-monitoring.service
   - systemctl start --no-block wfb-monitoring.service
