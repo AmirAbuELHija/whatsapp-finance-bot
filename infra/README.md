@@ -158,6 +158,33 @@ bot deploys never touch it. Bot image deploys also never prune the monitoring im
 - **Supply chain**: images deployed by digest after a Trivy scan; CodeQL, Trivy (deps, secrets, IaC) and
   Dependabot (npm, actions, Docker, Terraform) run continuously.
 
+## Rules for anything that runs on the VM
+
+Every new service, container or script on the VM follows these rules. `test/vm-policy.test.ts`
+checks them in CI, so a change that breaks one fails its PR. Each rule is here because breaking
+it once took the bot down.
+
+1. **systemd alone starts and restarts containers.** `docker run --rm`, never a Docker
+   `--restart` policy; run it from a systemd unit (`Restart=always`) whose script stays in the
+   foreground, like `run-bot.sh` and `run-monitoring.sh`. A container Docker restarts on its own
+   comes back at boot *before* cloud-init has written its files: Docker creates empty folders in
+   their place, cloud-init stops at the first one, and nothing starts, the bot included.
+2. **Containers never mount what cloud-init writes** (`/etc/wfb`). Copy it to
+   `/var/lib/wfb/…` when the unit starts and mount the copy (see `run-monitoring.sh`).
+3. **The bot starts first at boot; nothing may delay it.** In `runcmd`, the first unit started is
+   `whatsapp-bot.service`; every other one uses `systemctl enable` + `systemctl start --no-block`
+   (never `enable --now`, which waits).
+4. **A slow start is not a failure.** Don't fail a unit because a service is still starting
+   (that turns into a restart loop); log it instead.
+5. **Every container has a fixed `--memory` cap, and `run-bot.sh` reserves room for it.** With
+   monitoring on, the caps must fit in `reserve_mb`, and the bot must keep at least 600 MB on
+   e2-small.
+6. **Every script in `infra/vm/` is listed in `vm_files` in `compute.tf`**, and every unit
+   `runcmd` starts is written by cloud-init, or it never reaches the VM.
+
+After a change here merges and the Terraform apply runs, reboot once and check:
+`systemctl is-active whatsapp-bot` and the "WhatsApp connected" log line.
+
 ## Changing the VM scripts
 
 `infra/vm/*` reaches the VM as cloud-init, which runs at boot. After a Terraform apply that changes it,
