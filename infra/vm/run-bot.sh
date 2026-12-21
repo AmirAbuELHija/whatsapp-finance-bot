@@ -33,14 +33,14 @@ docker images --quiet --no-trunc --filter "reference=${image%@*}" | sort -u | gr
 
 # Memory: everything but ~400 MB for the OS (about 1.6 GB on an e2-small; the headless Chromium for the
 # "@bot summary" picture needs ~300 MB while it draws, then exits). With monitoring enabled, reserve
-# another ~700 MB for Prometheus/Grafana/node-exporter/Alertmanager (capped at 640 MB in
+# another ~850 MB for Prometheus/Grafana/node-exporter/Alertmanager (capped at 800 MB in
 # run-monitoring.sh) so the dashboard can never starve the bot — on e2-small that leaves the bot
-# ~900 MB, so e2-medium is the comfortable size with monitoring on (see infra/README.md).
+# ~720 MB, so e2-medium is the comfortable size with monitoring on (see infra/README.md).
 mem_mb="$(awk '/MemTotal/ {print int($2 / 1024)}' /proc/meminfo)"
 reserve_mb=400
 network_args=()
 if [[ "${MONITORING_ENABLED}" == "true" ]]; then
-  reserve_mb=1100
+  reserve_mb=1250
   # Join the private monitoring network as "bot" so Prometheus can scrape bot:9464.
   # No host port is published; real environment variables win over the .env file, so
   # these pin the metrics bind regardless of what the uploaded .env says.

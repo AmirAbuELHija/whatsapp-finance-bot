@@ -51,6 +51,8 @@ chmod 700 "${RUN_DIR}" "${STATE_DIR}"
 # Fresh copy of this boot's config (written by cloud-init).
 rm -rf "${CONFIG_DIR}"
 cp -R "${CONFIG_SRC}" "${CONFIG_DIR}"
+# Grafana logs errors when these provisioning folders are missing; this setup provisions neither.
+mkdir -p "${CONFIG_DIR}/grafana/provisioning/plugins" "${CONFIG_DIR}/grafana/provisioning/alerting"
 chmod -R a+rX "${CONFIG_DIR}"
 # Container users: Prometheus/Alertmanager run as nobody (65534), Grafana as 472.
 chown 65534:65534 "${DATA_DIR}/prometheus" "${DATA_DIR}/alertmanager"
@@ -82,7 +84,8 @@ rm -rf "${DATA_DIR}/grafana/plugins"
 
 # Memory caps are deliberately tighter than the local Compose profile: on the 2 GB
 # e2-small the bot + Chromium come first (run-bot.sh reserves room for this stack).
-# Total cap here is 640 MB; typical use is far below it.
+# Total cap here is 800 MB: Grafana 13 needs ~512 MB (at 256 MB it spends minutes starting under
+# memory pressure); the rest use little (Prometheus ~40 MB for this bot's few series).
 common_args=(
   --network "${MONITORING_NETWORK}"
   --restart unless-stopped
@@ -97,7 +100,7 @@ common_args=(
 log "Starting Prometheus"
 docker run -d --name wfb-prometheus --network-alias prometheus \
   "${common_args[@]}" \
-  --memory 256m --memory-swap 256m \
+  --memory 160m --memory-swap 160m \
   -p 127.0.0.1:9090:9090 \
   -v "${CONFIG_DIR}/prometheus.yml:/etc/prometheus/prometheus.yml:ro" \
   -v "${CONFIG_DIR}/alerts.yml:/etc/prometheus/alerts.yml:ro" \
@@ -136,7 +139,7 @@ docker run -d --name wfb-node-exporter --network-alias node-exporter \
 log "Starting Grafana"
 docker run -d --name wfb-grafana --network-alias grafana \
   "${common_args[@]}" \
-  --memory 256m --memory-swap 256m \
+  --memory 512m --memory-swap 512m \
   --tmpfs /tmp:rw,noexec,nosuid,size=64m \
   -p 127.0.0.1:3000:3000 \
   -e GF_AUTH_ANONYMOUS_ENABLED=false \
@@ -154,10 +157,11 @@ docker run -d --name wfb-grafana --network-alias grafana \
   -v "${DATA_DIR}/grafana:/var/lib/grafana" \
   "${GRAFANA_IMAGE}" >/dev/null
 
-# Fail the unit (systemd retries) if Grafana/Prometheus don't come up, instead of
-# leaving a silently broken dashboard.
-# Grafana's first start on a small VM (database setup, dashboard index) can take over a minute.
-for _ in $(seq 1 90); do
+# Wait for Grafana/Prometheus to answer. A slow start is not a failure: failing here would make
+# systemd retry, and every retry recreates the containers, so a slow Grafana would never finish
+# starting. The containers keep starting (and restart on a crash) via Docker either way.
+# Grafana's first start on a small VM (database setup, dashboard index) can take a few minutes.
+for _ in $(seq 1 150); do
   if curl -fsS http://127.0.0.1:9090/-/ready >/dev/null 2>&1 &&
     curl -fsS http://127.0.0.1:3000/api/health >/dev/null 2>&1; then
     log "Monitoring is up: Grafana http://127.0.0.1:3000 (SSH tunnel only), Prometheus http://127.0.0.1:9090"
@@ -165,5 +169,5 @@ for _ in $(seq 1 90); do
   fi
   sleep 2
 done
-log "Monitoring did not become ready in 180s; check: docker logs wfb-grafana / wfb-prometheus"
-exit 1
+log "Monitoring is still starting after 5 minutes (not restarting it); check: sudo docker logs wfb-grafana / wfb-prometheus"
+exit 0
