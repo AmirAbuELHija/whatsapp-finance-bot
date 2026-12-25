@@ -12,5 +12,5 @@ spec:
   endpoints:
     - port: metrics
       path: /metrics
-      interval: 30s
+      interval: 15s # same as on the VM
 {{- end }}

@@ -174,6 +174,9 @@ repository variable `DEPLOY_TARGET` (`vm` or `gke`) decides where Deploy sends a
   (namespace + service account).
 - **Probes.** `/readyz` is "connected to WhatsApp", so `helm upgrade --wait` in Deploy returns only once
   the new pod is connected; otherwise Deploy runs `helm rollback`.
+- **Monitoring.** The same alerts, Alertmanager config and dashboard as on the VM, from
+  `deploy/docker/monitoring/`, plus Kubernetes' own alerts and dashboards; the Cloud Monitoring
+  email alerts read the pod's logs too. Details: `deploy/docker/monitoring/README.md`.
 - **Cost.** One zonal cluster's management fee is covered by the GKE free tier. Each e2-medium node is
   roughly $25/month on demand, plus a few dollars for Cloud NAT and the two 10 GB disks. Check the
   Google Cloud pricing calculator for your region.

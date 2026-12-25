@@ -65,6 +65,32 @@ dashboard cannot starve the bot/Chromium. The GCP email alerts
 (`infra/terraform/monitoring.tf`: no heartbeat, logged out / code 440) remain the paging
 path until Alertmanager has a real receiver.
 
+## Run it on GKE (Kubernetes)
+
+When the bot runs on GKE (`infra/README.md`, “Running on Kubernetes”), monitoring is part of
+the cluster and always on: kube-prometheus-stack (Prometheus, Grafana, Alertmanager,
+node-exporter, kube-state-metrics), installed by the Platform workflow. The files in this
+directory stay the single source of truth: `deploy/k8s/platform/render.py` turns
+`alerts.yml` into a PrometheusRule, `alertmanager.yml` into the chart's Alertmanager config,
+and the dashboards into a ConfigMap that Grafana loads. Edit them here, merge, and the
+Platform workflow rolls them out (it runs on changes under this directory). CI renders and
+validates the same output on every pull request.
+
+| | VM | GKE |
+|---|---|---|
+| Bot scrape target | `bot:9464` (Docker network) | Service `whatsapp-finance-bot` + ServiceMonitor, still `job="whatsapp-finance-bot"` |
+| Host metrics | one VM | every node (`instance` label per node) |
+| Extra | — | Kubernetes alerts (crash loops, OOM kills, stuck rollouts, full volumes) and dashboards |
+| Grafana | IAP tunnel → `127.0.0.1:3000` | `kubectl -n monitoring port-forward svc/kube-prometheus-stack-grafana 3000:80` |
+| Login | `admin` + `wfb-grafana-admin-password` | the same, through External Secrets |
+| Retention | 7 days / 256 MB | 7 days / 4 GB on a 10 GB disk |
+
+The bot's pod is "ready" only while connected to WhatsApp; its metrics Service publishes it
+anyway, so a disconnected bot is still scraped and `WhatsAppDisconnected` fires. If the pod
+is missing altogether, `BotDown` fires (it also checks `absent(up{...})`). History from the
+VM's Prometheus is not copied over; it stays on the VM's disk. The GCP email alerts work for
+both: they read the bot's logs from the VM or from the pod.
+
 ## Configuration
 
 | Variable | Default | Meaning |
@@ -84,6 +110,10 @@ Rules live in `alerts.yml`: `BotDown`, `WhatsAppDisconnected`, `WhatsAppLoggedOu
 `HighMessageErrorRate` (>20% for 10m), `HighMessageLatency` (p95 > 30s for 10m),
 `ProviderErrors` (>50% for 15m), `DiskFillingUp` (>85%), `HostMemoryPressure` (>90%).
 
+`DiskFillingUp` watches `/` and `/mnt/stateful_partition`: on Container-Optimized OS (the VM
+and the GKE nodes) `/` is the read-only system image, which never changes, while images,
+logs, Prometheus data and the WhatsApp session live on the stateful partition.
+
 By default Alertmanager's receiver is `null` — alerts show in Prometheus/Grafana/Alertmanager
 but page nobody. To get notified, edit `alertmanager.yml` and add an email/Telegram receiver,
 keeping credentials in a secret file, never in git. Until then, the GCP heartbeat/logout email
@@ -95,9 +125,12 @@ alerts are what wakes you up.
   using the login — stop it) or a logout (re-link: see `infra/README.md`, “Link WhatsApp”).
 - **BotDown but the container is up:** the process is wedged or the metrics port changed;
   `curl localhost:9464/healthz` inside the container/network, then restart the bot.
+  On GKE: `kubectl -n wfb get pods` (missing, Pending or CrashLoopBackOff?) and
+  `kubectl -n wfb logs deploy/wfb-bot -c bot --tail 100`.
 - **ProviderErrors / quota:** check the provider panels; Gemini free-tier quota resets daily,
   and the bot already falls back across providers — a sustained alert means keys or an outage.
 - **Disk filling:** `docker system df`, prune old images, check Prometheus volume size;
-  retention is capped, so growth is usually images/logs.
+  retention is capped, so growth is usually images/logs. On GKE the kubelet removes unused
+  images by itself; a full node usually means large logs or an `emptyDir`.
 - **After a deploy:** watch uptime reset, `whatsapp_connected` return to 1, and message rate
   resume; the deploy pipeline already auto-rolls-back if WhatsApp doesn't reconnect.

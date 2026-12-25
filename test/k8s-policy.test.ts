@@ -83,3 +83,45 @@ test('the add-on versions the Platform workflow installs are pinned', () => {
   assert.match(versions, /^ESO_CHART_VERSION=\d+\.\d+\.\d+$/m);
   assert.match(versions, /^KPS_CHART_VERSION=\d+\.\d+\.\d+$/m);
 });
+
+// --- Monitoring works the same on the VM and on GKE (deploy/docker/monitoring/ is shared) ---------------
+
+const monitoring = 'deploy/docker/monitoring';
+const alertsYaml = read(join(monitoring, 'alerts.yml'));
+const dashboardQueries = (
+  JSON.parse(read(join(monitoring, 'grafana/dashboards/whatsapp-finance-bot.json'))) as {
+    panels: { title?: string; targets?: { expr?: string }[] }[];
+  }
+).panels.flatMap((panel) => (panel.targets ?? []).map((target) => ({ panel: panel.title, expr: target.expr ?? '' })));
+
+test('bot process panels show only the bot (every exporter reports process_* metrics)', () => {
+  const processQueries = dashboardQueries.filter(({ expr }) => /\b(process|nodejs)_[a-z_]+/.test(expr));
+  assert.ok(processQueries.length > 0);
+  for (const { panel, expr } of processQueries) {
+    assert.match(expr, /job="whatsapp-finance-bot"/, `"${panel}" must filter job="whatsapp-finance-bot": ${expr}`);
+  }
+});
+
+test('BotDown also fires when the bot is no scrape target at all (a missing pod)', () => {
+  assert.match(alertsYaml, /absent\(up\{job="whatsapp-finance-bot"\}\)/);
+});
+
+test('the disk alert and panel watch the data partition on Container-Optimized OS', () => {
+  assert.match(alertsYaml, /mountpoint=~"\/\|\/mnt\/stateful_partition"/);
+  const diskQueries = dashboardQueries.filter(({ expr }) => expr.includes('node_filesystem_avail_bytes'));
+  assert.ok(diskQueries.length > 0);
+  for (const { expr } of diskQueries) assert.match(expr, /\/mnt\/stateful_partition/);
+});
+
+test('the bot stays a scrape target while disconnected (not-ready pod)', () => {
+  assert.match(templates, /publishNotReadyAddresses: true/);
+});
+
+test('the cluster reads its alerts, Alertmanager config and dashboard from the shared files', () => {
+  const render = read('deploy/k8s/platform/render.py');
+  for (const file of ['alerts.yml', 'alertmanager.yml', '"dashboards"']) assert.ok(render.includes(file), file);
+  assert.match(platform, /render\.py rendered/);
+  assert.match(platform, /-f rendered\/alertmanager-values\.yaml/);
+  assert.match(platform, /rendered\/prometheusrule\.yaml/);
+  assert.match(platform, /rendered\/dashboards-configmap\.yaml/);
+});

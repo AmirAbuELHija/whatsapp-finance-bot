@@ -8,7 +8,13 @@ kubeScheduler: { enabled: false }
 kubeProxy: { enabled: false }
 coreDns: { enabled: false } # GKE uses kube-dns
 
+# The chart's Kubernetes alerts (crash loops, OOM kills, stuck rollouts, full volumes, ...) stay on,
+# next to the bot's own rules from deploy/docker/monitoring/alerts.yml (Platform workflow).
 defaultRules:
+  # On a 1-2 node cluster "requests exceed what's left if a node fails" is always true; not news.
+  disabled:
+    KubeCPUOvercommit: true
+    KubeMemoryOvercommit: true
   rules:
     etcd: false
     kubeControllerManager: false
@@ -17,7 +23,8 @@ defaultRules:
     kubeProxy: false
 
 alertmanager:
-  # Default receiver sends nothing (like on the VM); the email alert comes from Cloud Monitoring.
+  # Its routing comes from deploy/docker/monitoring/alertmanager.yml (rendered by render.py), the same
+  # file the VM uses: nothing is sent until you wire a receiver there. Email comes from Cloud Monitoring.
   alertmanagerSpec:
     resources:
       requests: { cpu: 10m, memory: 32Mi }

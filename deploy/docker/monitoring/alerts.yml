@@ -4,14 +4,15 @@
 groups:
   - name: whatsapp-finance-bot
     rules:
+      # "absent": on Kubernetes a missing pod is no target at all, so up==0 alone would stay silent.
       - alert: BotDown
-        expr: up{job="whatsapp-finance-bot"} == 0
+        expr: up{job="whatsapp-finance-bot"} == 0 or absent(up{job="whatsapp-finance-bot"})
         for: 2m
         labels:
           severity: critical
         annotations:
           summary: 'WhatsApp finance bot is not reachable for scraping'
-          description: 'Prometheus cannot scrape bot:9464 for 2 minutes. The process may be down or wedged. Check the bot container/service and its logs.'
+          description: 'Prometheus has not scraped the bot (port 9464) for 2 minutes. The process may be down, wedged, or (on GKE) the pod may be missing. Check the bot container/pod and its logs.'
 
       - alert: WhatsAppDisconnected
         expr: whatsapp_connected == 0
@@ -65,16 +66,19 @@ groups:
 
   - name: host
     rules:
+      # On Container-Optimized OS (the VM and the GKE nodes) "/" is the read-only system image, which
+      # never changes; images, logs, Prometheus data and the session live on /mnt/stateful_partition.
+      # On an ordinary Linux host (Docker Compose) only "/" exists.
       - alert: DiskFillingUp
         expr: |
-          100 * (1 - node_filesystem_avail_bytes{mountpoint="/", fstype!~"tmpfs|overlay"}
-            / node_filesystem_size_bytes{mountpoint="/", fstype!~"tmpfs|overlay"}) > 85
+          100 * (1 - node_filesystem_avail_bytes{mountpoint=~"/|/mnt/stateful_partition", fstype!~"tmpfs|overlay"}
+            / node_filesystem_size_bytes{mountpoint=~"/|/mnt/stateful_partition", fstype!~"tmpfs|overlay"}) > 85
         for: 10m
         labels:
           severity: warning
         annotations:
-          summary: 'Root disk above 85% full'
-          description: 'The VM disk is filling up. Check Docker images/volumes and Prometheus retention before it hits 100% and takes the bot down.'
+          summary: 'Disk above 85% full on {{ $labels.instance }}'
+          description: '{{ $labels.mountpoint }} is filling up. Check container images, logs and Prometheus retention before it hits 100% and takes the bot down.'
 
       - alert: HostMemoryPressure
         expr: 100 * (1 - node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes) > 90
@@ -82,5 +86,5 @@ groups:
         labels:
           severity: warning
         annotations:
-          summary: 'Host memory above 90% used'
-          description: 'Memory pressure on the small VM can OOM-kill the bot or Chromium. Check the dashboard memory panel.'
+          summary: 'Memory above 90% used on {{ $labels.instance }}'
+          description: 'Memory pressure on the VM or a GKE node can OOM-kill the bot or Chromium. Check the dashboard memory panel.'

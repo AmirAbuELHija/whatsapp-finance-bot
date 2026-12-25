@@ -56,7 +56,7 @@ resource "google_monitoring_alert_policy" "bot_down" {
   }
 
   documentation {
-    content   = "No heartbeat from the bot for 25 minutes. Check: gcloud compute ssh ${google_compute_instance.bot.name} --zone ${var.zone} --tunnel-through-iap -- sudo journalctl -u whatsapp-bot -n 100"
+    content   = "No heartbeat from the bot for 25 minutes.\n\nOn the VM: `gcloud compute ssh ${google_compute_instance.bot.name} --zone ${var.zone} --tunnel-through-iap -- sudo journalctl -u whatsapp-bot -n 100`\n\nOn GKE: `kubectl -n wfb get pods` and `kubectl -n wfb logs deploy/wfb-bot -c bot --tail 100`"
     mime_type = "text/markdown"
   }
 }
@@ -84,7 +84,7 @@ resource "google_monitoring_alert_policy" "bot_needs_attention" {
   }
 
   documentation {
-    content   = "Logged out: re-link the bot (see infra/README.md, 'Link WhatsApp'). Code 440: stop the other copy (e.g. on your Mac)."
+    content   = "Logged out: re-link the bot (see infra/README.md, 'Link WhatsApp'). Code 440: stop the other copy (on your Mac, or the VM and GKE both running: check VM_RUNNING and DEPLOY_TARGET)."
     mime_type = "text/markdown"
   }
 }
