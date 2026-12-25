@@ -36,6 +36,7 @@ GitHub Actions with keyless authentication. Nothing listens on the internet; sec
 | Pipelines | `.github/workflows/` (`ci`, `security`, `terraform`, `deploy`) |
 | Monitoring (optional) | `deploy/docker/monitoring/` config, run on the VM by `infra/vm/run-monitoring.sh` |
 | One-time scripts | `infra/bootstrap.sh`, `infra/upload-config.sh`, `infra/upload-session.sh` |
+| Kubernetes (optional) | `infra/terraform/gke.tf`, `deploy/helm/wfb-bot/` (the bot), `deploy/k8s/platform/` + `platform.yml` (cluster add-ons) |
 
 ## Cost
 
@@ -143,6 +144,78 @@ errors, disk, memory) are visible in Grafana/Alertmanager until you wire a recei
 and the containers stopped; data stays in `/var/lib/wfb/monitoring` on the boot disk, and
 bot deploys never touch it. Bot image deploys also never prune the monitoring images.
 
+
+## Running on Kubernetes (GKE, optional)
+
+The same image can run on a small GKE cluster instead of the VM. Both paths stay in the repo; the
+repository variable `DEPLOY_TARGET` (`vm` or `gke`) decides where Deploy sends a new image.
+
+```
+ GitHub Actions                     GKE Standard, zonal, 1-2 e2-medium nodes (autoscaled), private nodes + Cloud NAT
+┌─────────────────────┐            ┌────────────────────────────────────────────────────────────────────┐
+│ Terraform: cluster, │            │ ns wfb (Pod Security: restricted)                                  │
+│   node pool, IAM    │            │  Deployment wfb-bot: 1 copy, Recreate                              │
+│ Platform: add-ons   │ helm       │   ├ init: restore the session from the bucket if it is newer       │
+│ Deploy: helm upgrade│──upgrade──▶│   ├ sidecar: back the session up every 6 h and when stopping      │
+│   → wait until      │            │   └ bot: read-only root, non-root, no capabilities, probes         │
+│   WhatsApp connected│            │  PVC (session), Secret bot.env ← External Secrets ← Secret Manager │
+│   → helm rollback   │            │  NetworkPolicy: only Prometheus may connect (port 9464)            │
+│     if it never is  │            │ ns external-secrets: Secret Manager → Secrets (Workload Identity)  │
+└─────────────────────┘            │ ns monitoring: kube-prometheus-stack (Prometheus, Grafana,         │
+                                   │   Alertmanager, node-exporter) + the bot's dashboard and alerts    │
+                                   └────────────────────────────────────────────────────────────────────┘
+```
+
+- **One copy, always.** WhatsApp allows one logged-in client, so the bot is never scaled out and
+  `Recreate` stops the old pod before the new one starts. The cluster autoscaler adds the second node
+  when the add-ons need room, not to run a second bot. `test/k8s-policy.test.ts` keeps it that way.
+- **No keys anywhere.** The bot's pod reaches the backup bucket and External Secrets reaches Secret
+  Manager through Workload Identity: Terraform grants each one exactly one Kubernetes identity
+  (namespace + service account).
+- **Probes.** `/readyz` is "connected to WhatsApp", so `helm upgrade --wait` in Deploy returns only once
+  the new pod is connected; otherwise Deploy runs `helm rollback`.
+- **Monitoring.** The same alerts, Alertmanager config and dashboard as on the VM, from
+  `deploy/docker/monitoring/`, plus Kubernetes' own alerts and dashboards; the Cloud Monitoring
+  email alerts read the pod's logs too. Details: `deploy/docker/monitoring/README.md`.
+- **Cost.** One zonal cluster's management fee is covered by the GKE free tier. Each e2-medium node is
+  roughly $25/month on demand, plus a few dollars for Cloud NAT and the two 10 GB disks. Check the
+  Google Cloud pricing calculator for your region.
+
+### Moving the bot from the VM to GKE
+
+Only one of the two may run the bot at a time. Each step is a repository variable change plus an
+approved workflow run:
+
+1. **Cluster.** Set `ENABLE_GKE=true` and run Terraform (plan → approve apply). Copy the new
+   `GCP_GKE_CLUSTER` value from the `github_variables` output into the repository variables.
+2. **Add-ons.** Run the Platform workflow (Actions → Platform → Run workflow, approve). It installs
+   External Secrets and kube-prometheus-stack, and creates the namespaces, the Secret Manager store,
+   the Grafana login, the dashboard and the alert rules.
+3. **Stop the VM.** Set `VM_RUNNING=false` and run Terraform. The VM backs the session up as it stops
+   and stays, stopped, as the fallback (its disk keeps the session too).
+4. **Start on GKE.** Set `DEPLOY_TARGET=gke` and run Deploy with the current image digest. The new pod
+   restores the session from that backup, connects, and Deploy confirms "WhatsApp connected".
+
+Back to the VM: `helm uninstall wfb-bot -n wfb` (the session disk is kept), set `VM_RUNNING=true` and
+`DEPLOY_TARGET=vm`, run Terraform. The pod backs the session up as it stops.
+
+**The newer session copy wins.** WhatsApp keys change while the bot runs, so a copy left on the other
+side's disk goes stale. On every start, the VM and the pod each compare their disk with the backup
+(file times are kept in the archive) and take the backup only if it is newer. After an ordinary
+restart both are equal and nothing changes; after switching sides, the stale copy is replaced.
+
+### Day-to-day on GKE
+
+```bash
+gcloud container clusters get-credentials wfb-gke --zone us-central1-a --project <project>
+kubectl -n wfb get pods                                  # 1/1 Running, READY = connected to WhatsApp
+kubectl -n wfb logs deploy/wfb-bot -c bot -f             # the bot's log (QR code too, if ever needed)
+kubectl -n wfb rollout restart deploy/wfb-bot            # pick up a new .env version from Secret Manager
+kubectl -n monitoring port-forward svc/kube-prometheus-stack-grafana 3000:80   # Grafana, user admin
+```
+
+Settings: add a version to `wfb-bot-env` as before (`infra/upload-config.sh`); External Secrets
+refreshes the Kubernetes Secret within 5 minutes, then restart the deployment.
 
 ## Security notes
 

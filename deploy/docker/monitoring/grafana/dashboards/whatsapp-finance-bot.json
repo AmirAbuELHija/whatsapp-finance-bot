@@ -616,7 +616,7 @@
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
           },
-          "expr": "process_resident_memory_bytes",
+          "expr": "process_resident_memory_bytes{job=\"whatsapp-finance-bot\"}",
           "refId": "A",
           "legendFormat": "RSS"
         },
@@ -625,7 +625,7 @@
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
           },
-          "expr": "nodejs_heap_used_bytes",
+          "expr": "nodejs_heap_used_bytes{job=\"whatsapp-finance-bot\"}",
           "refId": "B",
           "legendFormat": "heap used"
         }
@@ -673,8 +673,9 @@
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
           },
-          "expr": "100 - (avg(rate(node_cpu_seconds_total{mode=\"idle\"}[5m]))*100)",
-          "refId": "A"
+          "expr": "100 - (avg by (instance) (rate(node_cpu_seconds_total{mode=\"idle\"}[5m]))*100)",
+          "refId": "A",
+          "legendFormat": "{{instance}}"
         }
       ],
       "fieldConfig": {
@@ -721,7 +722,8 @@
             "uid": "${DS_PROMETHEUS}"
           },
           "expr": "100*(1-node_memory_MemAvailable_bytes/node_memory_MemTotal_bytes)",
-          "refId": "A"
+          "refId": "A",
+          "legendFormat": "{{instance}}"
         }
       ],
       "fieldConfig": {
@@ -749,7 +751,7 @@
     },
     {
       "id": 17,
-      "title": "Root disk used %",
+      "title": "Disk used % (system and data partitions)",
       "type": "timeseries",
       "datasource": {
         "type": "prometheus",
@@ -767,8 +769,9 @@
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
           },
-          "expr": "100*(1-node_filesystem_avail_bytes{mountpoint=\"/\",fstype!~\"tmpfs|overlay\"}/node_filesystem_size_bytes{mountpoint=\"/\",fstype!~\"tmpfs|overlay\"})",
-          "refId": "A"
+          "expr": "100*(1-node_filesystem_avail_bytes{mountpoint=~\"/|/mnt/stateful_partition\",fstype!~\"tmpfs|overlay\"}/node_filesystem_size_bytes{mountpoint=~\"/|/mnt/stateful_partition\",fstype!~\"tmpfs|overlay\"})",
+          "refId": "A",
+          "legendFormat": "{{instance}} {{mountpoint}}"
         }
       ],
       "fieldConfig": {
@@ -814,7 +817,7 @@
             "type": "prometheus",
             "uid": "${DS_PROMETHEUS}"
           },
-          "expr": "rate(process_cpu_seconds_total[5m])",
+          "expr": "rate(process_cpu_seconds_total{job=\"whatsapp-finance-bot\"}[5m])",
           "refId": "A"
         }
       ],

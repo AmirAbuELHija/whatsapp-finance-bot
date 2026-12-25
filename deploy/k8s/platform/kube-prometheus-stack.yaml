@@ -1,0 +1,85 @@
+# Prometheus + Grafana + Alertmanager + node-exporter + kube-state-metrics, sized for a 1-2 node
+# e2-medium cluster. Nothing is exposed: reach Grafana with
+#   kubectl -n monitoring port-forward svc/kube-prometheus-stack-grafana 3000:80
+# GKE runs the control plane, so its components can't be scraped from here.
+kubeEtcd: { enabled: false }
+kubeControllerManager: { enabled: false }
+kubeScheduler: { enabled: false }
+kubeProxy: { enabled: false }
+coreDns: { enabled: false } # GKE uses kube-dns
+
+# The chart's Kubernetes alerts (crash loops, OOM kills, stuck rollouts, full volumes, ...) stay on,
+# next to the bot's own rules from deploy/docker/monitoring/alerts.yml (Platform workflow).
+defaultRules:
+  # On a 1-2 node cluster "requests exceed what's left if a node fails" is always true; not news.
+  disabled:
+    KubeCPUOvercommit: true
+    KubeMemoryOvercommit: true
+  rules:
+    etcd: false
+    kubeControllerManager: false
+    kubeSchedulerAlerting: false
+    kubeSchedulerRecording: false
+    kubeProxy: false
+
+alertmanager:
+  # Its routing comes from deploy/docker/monitoring/alertmanager.yml (rendered by render.py), the same
+  # file the VM uses: nothing is sent until you wire a receiver there. Email comes from Cloud Monitoring.
+  alertmanagerSpec:
+    resources:
+      requests: { cpu: 10m, memory: 32Mi }
+      limits: { memory: 96Mi }
+
+prometheus:
+  prometheusSpec:
+    retention: 7d
+    retentionSize: 4GB
+    # Pick up ServiceMonitors / PrometheusRules from every namespace (the bot's, and wfb-alerts).
+    serviceMonitorSelectorNilUsesHelmValues: false
+    podMonitorSelectorNilUsesHelmValues: false
+    ruleSelectorNilUsesHelmValues: false
+    resources:
+      requests: { cpu: 100m, memory: 384Mi }
+      limits: { memory: 768Mi }
+    storageSpec:
+      volumeClaimTemplate:
+        spec:
+          storageClassName: standard-rwo
+          accessModes: ['ReadWriteOnce']
+          resources:
+            requests: { storage: 10Gi }
+
+grafana:
+  admin:
+    existingSecret: grafana-admin # created by External Secrets from Secret Manager
+    userKey: admin-user
+    passwordKey: admin-password
+  persistence: { enabled: false } # dashboards and the data source are provisioned on every start
+  resources:
+    requests: { cpu: 50m, memory: 256Mi }
+    limits: { memory: 512Mi } # Grafana 12+ needs ~512 MB
+  grafana.ini:
+    analytics:
+      reporting_enabled: false
+      check_for_updates: false
+    plugins:
+      preinstall_disabled: true
+  sidecar:
+    dashboards:
+      enabled: true
+      label: grafana_dashboard
+
+kube-state-metrics:
+  resources:
+    requests: { cpu: 10m, memory: 48Mi }
+    limits: { memory: 128Mi }
+
+prometheus-node-exporter:
+  resources:
+    requests: { cpu: 10m, memory: 24Mi }
+    limits: { memory: 64Mi }
+
+prometheusOperator:
+  resources:
+    requests: { cpu: 20m, memory: 64Mi }
+    limits: { memory: 192Mi }

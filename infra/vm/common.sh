@@ -52,17 +52,36 @@ fetch_env() {
   fetch_secret "${SECRET_NAME}" "$1" "${CONTAINER_UID}"
 }
 
-# Restores the WhatsApp session from the latest backup when this disk has none (new or rebuilt VM).
-restore_auth_if_missing() {
-  if [[ -s "${AUTH_DIR_HOST}/creds.json" ]]; then return 0; fi
-  local archive="${RUN_DIR}/restore.tar.gz" status
-  status="$(curl -sS -o "$archive" -w '%{http_code}' -H "Authorization: Bearer $(token)" \
-    "https://storage.googleapis.com/storage/v1/b/${BUCKET}/o/${BACKUP_OBJECT}?alt=media")"
-  if [[ "$status" == "200" ]]; then
-    tar -xzf "$archive" -C "${AUTH_DIR_HOST}"
-    log "WhatsApp session restored from gs://${BUCKET}/auth/latest.tar.gz"
-  else
-    log "No WhatsApp session backup (HTTP ${status}): link the bot with a pairing code (see infra/README.md)."
+# Newest file time in a session folder, or 0 when it holds no session.
+newest_mtime() {
+  if [[ ! -s "$1/creds.json" ]]; then
+    echo 0
+    return
   fi
+  find "$1" -type f -exec stat -c %Y {} + | sort -n | tail -n 1
+}
+
+# Restores the WhatsApp session from the backup when the backup is newer than this disk's copy: a new
+# or rebuilt VM (no session), or coming back after the bot ran on GKE and its keys moved on there.
+# Files keep their times in the archive, so after an ordinary reboot both are equal and nothing changes.
+restore_auth_if_newer() {
+  local archive="${RUN_DIR}/restore.tar.gz" staging="${RUN_DIR}/restore" status
+  status="$(curl -sS -o "$archive" -w '%{http_code}' -H "Authorization: Bearer $(token)" \
+    "https://storage.googleapis.com/storage/v1/b/${BUCKET}/o/${BACKUP_OBJECT}?alt=media")" || status=000
+  if [[ "$status" != "200" ]]; then
+    rm -f "$archive"
+    if [[ ! -s "${AUTH_DIR_HOST}/creds.json" ]]; then
+      log "No WhatsApp session backup (HTTP ${status}): link the bot with a pairing code (see infra/README.md)."
+    fi
+    return 0
+  fi
+  rm -rf "$staging" && mkdir -p "$staging"
+  tar -xzf "$archive" -C "$staging"
   rm -f "$archive"
+  if (($(newest_mtime "$staging") > $(newest_mtime "${AUTH_DIR_HOST}"))); then
+    find "${AUTH_DIR_HOST}" -mindepth 1 -delete
+    cp -pR "$staging"/* "${AUTH_DIR_HOST}"/
+    log "WhatsApp session restored from gs://${BUCKET}/auth/latest.tar.gz (newer than this disk's copy)"
+  fi
+  rm -rf "$staging"
 }

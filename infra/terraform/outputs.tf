@@ -32,5 +32,11 @@ output "github_variables" {
     GCP_DEPLOYER_SA  = google_service_account.deployer.email
     GCP_PLANNER_SA   = google_service_account.planner.email
     GCP_APPLIER_SA   = google_service_account.applier.email
+    GCP_GKE_CLUSTER  = var.enable_gke ? google_container_cluster.this[0].name : ""
   }
+}
+
+output "gke" {
+  description = "How to reach the GKE cluster (var.enable_gke)."
+  value       = var.enable_gke ? "gcloud container clusters get-credentials ${google_container_cluster.this[0].name} --zone ${var.zone} --project ${var.project_id}" : "disabled: set enable_gke = true (GitHub variable ENABLE_GKE=true) and apply."
 }

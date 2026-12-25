@@ -22,7 +22,11 @@ COPY --chown=node:node assets ./assets
 # Chromium draws the "@bot summary" picture from assets/templates (headless, offline, only our own page).
 ENV CHROMIUM_PATH=/usr/bin/chromium
 # Security: latest OS patches, and no package managers at runtime (smaller attack surface, fewer CVEs).
-RUN apt-get update && apt-get upgrade -y --no-install-recommends \
+# CI passes today's date, so this layer is rebuilt at least daily instead of being reused from the build
+# cache forever (which kept an old Chromium after Debian had fixed it). Locally it caches as usual.
+ARG OS_PATCH_DATE=""
+RUN echo "OS packages as of ${OS_PATCH_DATE:-this build}" \
+ && apt-get update && apt-get upgrade -y --no-install-recommends \
  && apt-get install -y --no-install-recommends chromium \
  && rm -rf /var/lib/apt/lists/* \
  && rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \

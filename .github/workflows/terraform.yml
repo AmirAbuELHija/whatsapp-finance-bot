@@ -25,6 +25,8 @@ env:
   TF_VAR_alert_email: ${{ vars.ALERT_EMAIL }}
   TF_VAR_admin_members: ${{ vars.TF_ADMIN_MEMBERS || '[]' }}
   TF_VAR_enable_monitoring: ${{ vars.ENABLE_MONITORING || 'false' }}
+  TF_VAR_enable_gke: ${{ vars.ENABLE_GKE || 'false' }}
+  TF_VAR_vm_running: ${{ vars.VM_RUNNING || 'true' }}
 
 defaults:
   run:

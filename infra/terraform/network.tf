@@ -13,6 +13,16 @@ resource "google_compute_subnetwork" "this" {
   ip_cidr_range            = "10.10.0.0/24"
   private_ip_google_access = true
 
+  # Pod and Service ranges for the GKE cluster (var.enable_gke); unused otherwise.
+  secondary_ip_range {
+    range_name    = "${var.name}-pods"
+    ip_cidr_range = "10.20.0.0/20"
+  }
+  secondary_ip_range {
+    range_name    = "${var.name}-services"
+    ip_cidr_range = "10.30.0.0/24"
+  }
+
   log_config {
     aggregation_interval = "INTERVAL_10_MIN"
     flow_sampling        = 0.1

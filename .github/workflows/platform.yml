@@ -1,0 +1,79 @@
+name: Platform
+
+# Cluster add-ons for the bot on GKE (needs ENABLE_GKE=true and the cluster created by Terraform):
+# namespaces with Pod Security levels, External Secrets (Secret Manager -> Kubernetes Secrets,
+# keyless) and kube-prometheus-stack (Prometheus, Grafana, Alertmanager) with the bot's dashboard
+# and alerts. Runs on main when these files change, or by hand; waits for approval (production).
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'deploy/k8s/**'
+      - 'deploy/docker/monitoring/**'
+      - '.github/workflows/platform.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: platform-production
+  cancel-in-progress: false
+
+jobs:
+  install:
+    name: Install cluster add-ons
+    if: vars.GCP_GKE_CLUSTER != '' && vars.GCP_WIF_PROVIDER != ''
+    runs-on: ubuntu-latest
+    environment: production
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      GCP_PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
+      CLUSTER: ${{ vars.GCP_GKE_CLUSTER }}
+      ZONE: ${{ vars.GCP_ZONE }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_APPLIER_SA }} # main only; roles/container.admin
+      - uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
+        with:
+          install_components: gke-gcloud-auth-plugin
+      - name: Cluster credentials
+        run: gcloud container clusters get-credentials "$CLUSTER" --zone "$ZONE" --project "$GCP_PROJECT_ID"
+      - name: Namespaces (Pod Security levels)
+        run: kubectl apply -f deploy/k8s/platform/namespaces.yaml
+      - name: External Secrets
+        run: |
+          set -a; . deploy/k8s/platform/versions.env; set +a
+          helm repo add external-secrets https://charts.external-secrets.io
+          helm repo update external-secrets
+          helm upgrade --install external-secrets external-secrets/external-secrets \
+            --namespace external-secrets --version "$ESO_CHART_VERSION" \
+            --set installCRDs=true --wait --timeout 10m
+          envsubst '${GCP_PROJECT_ID}' < deploy/k8s/platform/secret-store.yaml | kubectl apply -f -
+      - name: Monitoring inputs from deploy/docker/monitoring (same alerts, Alertmanager config, dashboard as the VM)
+        run: python3 deploy/k8s/platform/render.py rendered
+      - name: Prometheus, Grafana, Alertmanager
+        run: |
+          set -a; . deploy/k8s/platform/versions.env; set +a
+          helm repo add prometheus-community https://prometheus-community.github.io/helm-charts
+          helm repo update prometheus-community
+          helm upgrade --install kube-prometheus-stack prometheus-community/kube-prometheus-stack \
+            --namespace monitoring --version "$KPS_CHART_VERSION" \
+            -f deploy/k8s/platform/kube-prometheus-stack.yaml -f rendered/alertmanager-values.yaml \
+            --wait --timeout 15m
+      - name: The bot's alert rules and dashboard
+        run: |
+          kubectl apply --server-side --field-manager=platform \
+            -f rendered/prometheusrule.yaml -f rendered/dashboards-configmap.yaml
+      - name: Summary
+        run: |
+          kubectl get pods -n external-secrets
+          kubectl get pods -n monitoring
+          echo "Grafana: kubectl -n monitoring port-forward svc/kube-prometheus-stack-grafana 3000:80" >> "$GITHUB_STEP_SUMMARY"

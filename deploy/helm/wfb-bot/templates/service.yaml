@@ -1,0 +1,19 @@
+# Metrics only (Prometheus scrapes it inside the cluster); named so its job label matches the dashboard
+# and alerts (job="whatsapp-finance-bot", as on the VM).
+apiVersion: v1
+kind: Service
+metadata:
+  name: whatsapp-finance-bot
+  labels:
+    {{- include "wfb.labels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  # The pod is "ready" only while connected to WhatsApp. Keep it a scrape target when it isn't, so
+  # whatsapp_connected=0 reaches Prometheus and the WhatsAppDisconnected alert can fire.
+  publishNotReadyAddresses: true
+  selector:
+    {{- include "wfb.selector" . | nindent 4 }}
+  ports:
+    - name: metrics
+      port: {{ .Values.metricsPort }}
+      targetPort: metrics

@@ -10,6 +10,7 @@ locals {
     "monitoring.googleapis.com",
     "iap.googleapis.com",
     "cloudresourcemanager.googleapis.com",
+    "container.googleapis.com",
   ]
 }
 

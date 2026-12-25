@@ -13,7 +13,7 @@ if [[ -z "$image" ]]; then
 fi
 
 fetch_env "${RUN_DIR}/bot.env"
-restore_auth_if_missing
+restore_auth_if_newer
 chown -R "${CONTAINER_UID}:${CONTAINER_UID}" "${AUTH_DIR_HOST}"
 chmod 700 "${AUTH_DIR_HOST}"
 
