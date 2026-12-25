@@ -3,3 +3,5 @@ node_modules
 auth
 package-lock.json
 *.md
+# Helm templates are Go templates, not plain YAML
+deploy/helm/*/templates

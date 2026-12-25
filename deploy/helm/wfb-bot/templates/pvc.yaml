@@ -1,0 +1,15 @@
+# The WhatsApp session. Kept when the release is removed, so a reinstall doesn't need a new QR link.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: wfb-auth
+  labels:
+    {{- include "wfb.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  accessModes: ["ReadWriteOnce"]
+  storageClassName: {{ .Values.persistence.storageClass }}
+  resources:
+    requests:
+      storage: {{ .Values.persistence.size }}

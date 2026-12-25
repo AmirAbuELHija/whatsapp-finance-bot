@@ -84,3 +84,38 @@ variable "state_bucket" {
   type        = string
   default     = ""
 }
+
+variable "vm_running" {
+  description = "Run the bot's VM. Set false once the bot runs on GKE (the VM stays, stopped, as a backup). Never run both: WhatsApp allows one logged-in copy."
+  type        = bool
+  default     = true
+}
+
+variable "enable_gke" {
+  description = "Create the GKE Standard cluster (zonal, free-tier cluster fee) for running the bot on Kubernetes."
+  type        = bool
+  default     = false
+}
+
+variable "gke_machine_type" {
+  description = "Node size for the GKE node pool."
+  type        = string
+  default     = "e2-medium"
+}
+
+variable "gke_min_nodes" {
+  description = "Smallest number of GKE nodes."
+  type        = number
+  default     = 1
+}
+
+variable "gke_max_nodes" {
+  description = "Largest number of GKE nodes the cluster autoscaler may add under load."
+  type        = number
+  default     = 2
+
+  validation {
+    condition     = var.gke_max_nodes >= 1 && var.gke_max_nodes <= 3
+    error_message = "gke_max_nodes must be between 1 and 3 (cost guard)."
+  }
+}

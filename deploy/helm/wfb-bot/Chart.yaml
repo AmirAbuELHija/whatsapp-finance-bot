@@ -1,0 +1,6 @@
+apiVersion: v2
+name: wfb-bot
+description: 'WhatsApp finance bot on Kubernetes, one copy only (WhatsApp allows a single logged-in client)'
+type: application
+version: 0.1.0
+appVersion: '1'

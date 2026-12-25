@@ -1,0 +1,33 @@
+# Set by the Deploy workflow. Only images pinned by digest are accepted (exactly what CI scanned).
+image:
+  ref: '' # e.g. us-central1-docker.pkg.dev/<project>/wfb/bot@sha256:…
+
+# The WhatsApp session lives on a small disk, restored from (and backed up to) the existing GCS bucket.
+backup:
+  bucket: '' # <project>-wfb-backups (set by the Deploy workflow)
+  object: auth/latest.tar.gz
+  everySeconds: 21600 # every 6 hours, and when the pod stops
+  image: curlimages/curl:8.11.1
+
+persistence:
+  size: 10Gi # the smallest balanced persistent disk size
+  storageClass: standard-rwo
+
+# The bot's .env comes from Secret Manager through External Secrets (keyless Workload Identity).
+settings:
+  remoteSecret: wfb-bot-env
+  secretStore: gcp-secret-manager
+  refreshInterval: 5m
+
+metricsPort: 9464
+
+# Chromium (the summary pictures) needs ~300 MB while it draws; the bot itself uses ~130 MB.
+resources:
+  requests:
+    cpu: 100m
+    memory: 384Mi
+  limits:
+    memory: 1536Mi
+
+serviceMonitor:
+  enabled: true # needs kube-prometheus-stack (Platform workflow)

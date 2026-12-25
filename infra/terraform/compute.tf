@@ -71,6 +71,10 @@ resource "google_compute_instance" "bot" {
   allow_stopping_for_update = true
   deletion_protection       = var.deletion_protection
 
+  # var.vm_running=false stops it (kept as a backup, disk and session intact) once the bot runs on GKE.
+  # Only one copy of the bot may be logged into WhatsApp at a time.
+  desired_status = var.vm_running ? "RUNNING" : "TERMINATED"
+
   boot_disk {
     auto_delete = true
     initialize_params {

@@ -14,7 +14,8 @@ locals {
   # Only the bot's own container logs. Without this, the alert's own "violation" event logs (which mention
   # wfb_heartbeat and sit on the same VM) matched too, made extra time series that went quiet, and the
   # "absent" rule fired on them over and over while the bot was fine.
-  bot_logs = "resource.type=\"gce_instance\" AND logName=\"projects/${var.project_id}/logs/cos_containers\""
+  # The bot runs either on the VM (Docker logs) or on GKE (namespace wfb, container "bot").
+  bot_logs = "((resource.type=\"gce_instance\" AND logName=\"projects/${var.project_id}/logs/cos_containers\") OR (resource.type=\"k8s_container\" AND resource.labels.namespace_name=\"wfb\" AND resource.labels.container_name=\"bot\"))"
 }
 
 # The bot logs "heartbeat" every 5 minutes while connected to WhatsApp.
@@ -42,7 +43,7 @@ resource "google_monitoring_alert_policy" "bot_down" {
   conditions {
     display_name = "No heartbeat for 25 minutes"
     condition_absent {
-      filter   = "metric.type=\"logging.googleapis.com/user/${google_logging_metric.heartbeat.name}\" AND resource.type=\"gce_instance\""
+      filter   = "metric.type=\"logging.googleapis.com/user/${google_logging_metric.heartbeat.name}\" AND resource.type=one_of(\"gce_instance\", \"k8s_container\")"
       duration = "1500s"
       # 10-minute windows (heartbeats come every 5) and one total across all series, so neither a late
       # count nor a leftover series can look like "absent". Fires after 25 minutes without a heartbeat.

@@ -1,0 +1,15 @@
+# Metrics only (Prometheus scrapes it inside the cluster); named so its job label matches the dashboards.
+apiVersion: v1
+kind: Service
+metadata:
+  name: whatsapp-finance-bot
+  labels:
+    {{- include "wfb.labels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "wfb.selector" . | nindent 4 }}
+  ports:
+    - name: metrics
+      port: {{ .Values.metricsPort }}
+      targetPort: metrics
