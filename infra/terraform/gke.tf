@@ -171,11 +171,15 @@ resource "google_container_node_pool" "default" {
 # --- Workload Identity: what each pod may do -----------------------------------------------------------
 
 # The bot pod (namespace wfb, service account wfb-bot): restore and back up the WhatsApp session.
+# Grants to Kubernetes identities wait for the cluster: its Workload Identity pool (PROJECT.svc.id.goog)
+# only exists once the first cluster is up, and Google rejects them before ("Identity Pool does not exist").
 resource "google_storage_bucket_iam_member" "bot_pod_backups" {
   count  = local.gke_count
   bucket = google_storage_bucket.backups.name
   role   = "roles/storage.objectUser"
   member = "${local.k8s_principal}/ns/wfb/sa/wfb-bot"
+
+  depends_on = [google_container_cluster.this]
 }
 
 # External Secrets (namespace external-secrets): read the bot's settings and the Grafana password.
@@ -188,6 +192,8 @@ resource "google_secret_manager_secret_iam_member" "eso_reads" {
   secret_id = each.value
   role      = "roles/secretmanager.secretAccessor"
   member    = "${local.k8s_principal}/ns/external-secrets/sa/external-secrets"
+
+  depends_on = [google_container_cluster.this]
 }
 
 # GitHub Actions: Deploy (helm upgrade of the bot) and Platform (cluster add-ons) workflows.
