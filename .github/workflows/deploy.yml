@@ -117,11 +117,13 @@ jobs:
           fi
           echo "image=${digest}" >> "$GITHUB_OUTPUT"
 
+  # Where the bot runs: the VM (default) or GKE (repository variable DEPLOY_TARGET=gke). Only one of
+  # the two may run the bot at a time (WhatsApp allows one logged-in copy); see infra/README.md.
   deploy:
     name: Deploy to the VM
     needs: [resolve, build]
     if: >-
-      always() && needs.resolve.outputs.image != '' &&
+      always() && vars.DEPLOY_TARGET != 'gke' && needs.resolve.outputs.image != '' &&
       (needs.resolve.outputs.image != 'build' || needs.build.result == 'success')
     runs-on: ubuntu-latest
     environment: production
@@ -181,3 +183,78 @@ jobs:
           gcloud compute instances add-metadata "$INSTANCE" --zone "$ZONE" \
             --metadata "bot-image=${{ steps.switch.outputs.previous }}"
           echo "::warning::Rolled back to ${{ steps.switch.outputs.previous }}"
+
+  deploy-gke:
+    name: Deploy to GKE
+    needs: [resolve, build]
+    if: >-
+      always() && vars.DEPLOY_TARGET == 'gke' && needs.resolve.outputs.image != '' &&
+      (needs.resolve.outputs.image != 'build' || needs.build.result == 'success')
+    runs-on: ubuntu-latest
+    environment: production
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      IMAGE: ${{ needs.resolve.outputs.image == 'build' && needs.build.outputs.image || needs.resolve.outputs.image }}
+      GCP_PROJECT_ID: ${{ vars.GCP_PROJECT_ID }}
+      CLUSTER: ${{ vars.GCP_GKE_CLUSTER }}
+      ZONE: ${{ vars.GCP_ZONE }}
+      RELEASE: wfb-bot
+      NAMESPACE: wfb
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          persist-credentials: false
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_DEPLOYER_SA }} # roles/container.developer
+      - uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
+        with:
+          install_components: gke-gcloud-auth-plugin
+      - name: Cluster credentials
+        run: gcloud container clusters get-credentials "$CLUSTER" --zone "$ZONE" --project "$GCP_PROJECT_ID"
+      - name: Helm upgrade (waits until the new pod is connected to WhatsApp)
+        id: upgrade
+        run: |
+          previous="$(helm history "$RELEASE" -n "$NAMESPACE" --max 1 -o json 2>/dev/null | jq -r '.[0].revision // empty' || true)"
+          current="$(kubectl -n "$NAMESPACE" get deploy wfb-bot \
+            -o jsonpath='{.spec.template.spec.containers[?(@.name=="bot")].image}' 2>/dev/null || true)"
+          echo "previous=${previous}" >> "$GITHUB_OUTPUT"
+          echo "since=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
+          echo "Previous: ${current:-none} (release revision ${previous:-none})"
+          echo "New:      ${IMAGE}"
+          if [ "$current" = "$IMAGE" ]; then
+            echo "::notice::This exact image is already deployed; nothing to switch."
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+          # Readiness = connected to WhatsApp, so --wait returns only once the new pod is connected.
+          helm upgrade --install "$RELEASE" deploy/helm/wfb-bot -n "$NAMESPACE" \
+            --set image.ref="$IMAGE" \
+            --set backup.bucket="${GCP_PROJECT_ID}-wfb-backups" \
+            --wait --timeout 10m
+      - name: Verify the new pod reconnected to WhatsApp
+        if: steps.upgrade.outputs.changed == 'true'
+        run: |
+          since="${{ steps.upgrade.outputs.since }}"
+          for _ in $(seq 1 30); do
+            if kubectl -n "$NAMESPACE" logs deploy/wfb-bot -c bot --since-time="$since" 2>/dev/null |
+              grep -q 'WhatsApp connected'; then
+              echo "✅ Reconnected to WhatsApp on GKE"
+              kubectl -n "$NAMESPACE" get pods -o wide
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "::error::The bot did not reconnect to WhatsApp within 5 minutes"
+          kubectl -n "$NAMESPACE" logs deploy/wfb-bot -c bot --tail 50 || true
+          exit 1
+      - name: Roll back to the previous release
+        if: failure() && steps.upgrade.outputs.changed == 'true' && steps.upgrade.outputs.previous != ''
+        run: |
+          helm rollback "$RELEASE" "${{ steps.upgrade.outputs.previous }}" -n "$NAMESPACE" --wait --timeout 10m
+          echo "::warning::Rolled back to release revision ${{ steps.upgrade.outputs.previous }}"
