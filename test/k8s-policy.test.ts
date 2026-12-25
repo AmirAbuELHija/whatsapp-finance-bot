@@ -125,3 +125,13 @@ test('the cluster reads its alerts, Alertmanager config and dashboard from the s
   assert.match(platform, /rendered\/prometheusrule\.yaml/);
   assert.match(platform, /rendered\/dashboards-configmap\.yaml/);
 });
+
+test('grants to Kubernetes identities wait for the cluster (its identity pool exists only after it)', () => {
+  const blocks = gke.split(/\n(?=resource ")/).filter((block) => block.startsWith('resource "'));
+  const grants = blocks.filter((block) => block.includes('local.k8s_principal'));
+  assert.ok(grants.length >= 2);
+  for (const block of grants) {
+    const name = /^resource "[^"]+" "([^"]+)"/.exec(block)?.[1];
+    assert.match(block, /depends_on\s*=\s*\[google_container_cluster\.this\]/, `${name} must depend on the cluster`);
+  }
+});
