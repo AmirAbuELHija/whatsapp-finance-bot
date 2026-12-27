@@ -7,7 +7,7 @@ export interface Turn {
 
 /** Short per-chat memory so follow-ups ("and in euros?") work. In-memory; cleared on restart or /reset. */
 export class ConversationHistory {
-  private readonly chats = new Map<string, Turn[]>();
+  private readonly chats = new Map<string, readonly Turn[]>();
 
   constructor(
     private readonly maxTurns: number,
@@ -16,6 +16,11 @@ export class ConversationHistory {
 
   get(chatId: string): readonly Turn[] {
     return this.chats.get(chatId) ?? [];
+  }
+
+  /** Replaces a chat's memory (a worker loads the turns that came with its job). */
+  set(chatId: string, turns: readonly Turn[]): void {
+    this.chats.set(chatId, turns);
   }
 
   add(chatId: string, user: string, assistant: string): void {

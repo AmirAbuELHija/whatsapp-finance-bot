@@ -31,6 +31,25 @@ groups:
           summary: 'WhatsApp logged the bot out'
           description: "A person must re-link the bot (see infra/README.md, 'Link WhatsApp'). The process exits with code 3 and will not restart in a loop."
 
+      # Only on GKE with workers (ENABLE_WORKERS=true); without them these metrics don't exist.
+      - alert: NoWorkers
+        expr: bot_workers_connected == 0
+        for: 3m
+        labels:
+          severity: critical
+        annotations:
+          summary: 'WhatsApp is connected but no worker answers questions'
+          description: 'Quick commands (/price) still work, AI questions do not. Check: kubectl -n wfb get pods; kubectl -n wfb logs deploy/wfb-worker'
+
+      - alert: QuestionsWaiting
+        expr: min_over_time(bot_jobs_waiting[2m]) > 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Questions are waiting for a free worker'
+          description: 'Every worker is busy, even after scaling up. Raise workers.max or workers.concurrency in deploy/helm/wfb-bot/values.yaml if this keeps happening.'
+
       - alert: HighMessageErrorRate
         expr: |
           sum(rate(bot_message_errors_total[10m]))

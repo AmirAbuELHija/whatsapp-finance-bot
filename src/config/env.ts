@@ -22,6 +22,9 @@ const DEFAULTS = {
   authDir: './auth',
   metricsHost: '127.0.0.1',
   metricsPort: 9464,
+  jobsHost: '127.0.0.1',
+  jobsPort: 9465,
+  workerConcurrency: 3,
   logLevel: 'info',
   timezone: 'Asia/Jerusalem',
 } as const;
@@ -64,6 +67,15 @@ const positiveNumber = (fallback: number, { integer = false } = {}) =>
       }
       return n;
     });
+
+const port = (fallback: number) =>
+  positiveNumber(fallback, { integer: true }).transform((v, ctx) => {
+    if (v > 65_535) {
+      ctx.addIssue({ code: 'custom', message: `must be a port between 0 and 65535, got "${v}"` });
+      return z.NEVER;
+    }
+    return v;
+  });
 
 const digitsOnly = (v: string) => v.replace(/\D/g, '');
 
@@ -146,13 +158,22 @@ const EnvSchema = z.object({
   /** Prometheus /healthz /readyz /metrics server. On by default, loopback only unless set otherwise. */
   METRICS_ENABLED: flag(true),
   METRICS_HOST: text(DEFAULTS.metricsHost),
-  METRICS_PORT: positiveNumber(DEFAULTS.metricsPort, { integer: true }).transform((v, ctx) => {
-    if (v > 65_535) {
-      ctx.addIssue({ code: 'custom', message: `must be a port between 0 and 65535, got "${v}"` });
-      return z.NEVER;
-    }
-    return v;
-  }),
+  METRICS_PORT: port(DEFAULTS.metricsPort),
+  /**
+   * "all" (default): one process does everything. On Kubernetes the bot can be split: one "gateway" holds the
+   * WhatsApp connection, and "worker" processes answer the questions. Set by the Helm chart.
+   */
+  BOT_ROLE: z.preprocess(
+    (v) => (typeof v === 'string' && v.trim() ? v.trim().toLowerCase() : undefined),
+    z.enum(['all', 'gateway', 'worker']).default('all'),
+  ),
+  /** Gateway: where workers connect. */
+  JOBS_HOST: text(DEFAULTS.jobsHost),
+  JOBS_PORT: port(DEFAULTS.jobsPort),
+  /** Worker: the gateway's address, e.g. http://wfb-gateway:9465 */
+  GATEWAY_URL: text(),
+  /** Worker: questions answered at the same time. */
+  WORKER_CONCURRENCY: positiveNumber(DEFAULTS.workerConcurrency, { integer: true }),
 });
 
 export type MainAI = 'gemini' | 'groq';
@@ -210,6 +231,8 @@ export interface AppConfig {
   alpaca: { keyId: string; secretKey: string; feed: string };
   logLevel: string;
   monitoring: { enabled: boolean; host: string; port: number };
+  role: 'all' | 'gateway' | 'worker';
+  jobs: { host: string; port: number; gatewayUrl: string; concurrency: number };
 }
 
 /** Parses and validates the environment. Throws ConfigError listing every problem at once. */
@@ -267,6 +290,13 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     alpaca: { keyId: e.ALPACA_KEY_ID, secretKey: e.ALPACA_SECRET_KEY, feed: e.ALPACA_FEED },
     logLevel: e.LOG_LEVEL,
     monitoring: { enabled: e.METRICS_ENABLED, host: e.METRICS_HOST, port: e.METRICS_PORT },
+    role: e.BOT_ROLE,
+    jobs: {
+      host: e.JOBS_HOST,
+      port: e.JOBS_PORT,
+      gatewayUrl: e.GATEWAY_URL,
+      concurrency: e.WORKER_CONCURRENCY,
+    },
   };
 }
 
@@ -278,6 +308,10 @@ export function configProblems(config: AppConfig): string[] {
   }
   if (config.mainAI === 'groq' && !config.llm.apiKey) {
     problems.push('LLM_API_KEY is empty. Get a free key (see README) and put it in .env, or set MAIN_AI=gemini');
+  }
+  if (config.role === 'worker') {
+    if (!URL.canParse(config.jobs.gatewayUrl)) problems.push('BOT_ROLE=worker needs GATEWAY_URL (the gateway address)');
+    if (config.jobs.concurrency < 1) problems.push('WORKER_CONCURRENCY must be at least 1');
   }
   if (!config.bot.trigger) problems.push('BOT_TRIGGER is empty');
   return problems;

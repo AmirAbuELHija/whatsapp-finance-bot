@@ -1,6 +1,7 @@
 /** Entry point: load settings, wire the services, connect to WhatsApp, shut down cleanly. */
 import pino from 'pino';
 import { createContainer } from './app/container.js';
+import { runWorker } from './app/worker.js';
 import { loadEnvFile } from './app/load-env.js';
 import { configProblems, loadConfig } from './config/env.js';
 import { TIMING } from './config/constants.js';
@@ -8,8 +9,12 @@ import { ConfigError } from './core/errors.js';
 import { startWhatsApp, type WhatsAppConnection } from './adapters/whatsapp/baileys-connection.js';
 import { BaileysTransport } from './adapters/whatsapp/baileys-transport.js';
 import { toInboundMessage } from './adapters/whatsapp/message-content.js';
+import { jobsToken } from './adapters/jobs/job-protocol.js';
+import { startJobServer } from './adapters/jobs/job-server.js';
 import { startMetricsServer } from './adapters/monitoring/metrics-server.js';
 import { metrics } from './core/metrics.js';
+import { GatewayUsage } from './services/jobs/ai-usage.js';
+import { JobQueue } from './services/jobs/job-queue.js';
 
 async function main(): Promise<void> {
   const envFile = loadEnvFile();
@@ -30,6 +35,10 @@ async function main(): Promise<void> {
     for (const p of problems) logger.error(p);
     process.exit(1);
   }
+  if (config.role === 'worker') {
+    runWorker(config, logger);
+    return;
+  }
   if (config.access.allowEveryone) {
     logger.warn('ALLOW_EVERYONE=true: anyone who can message this account can use the bot and spend your AI quota');
   } else if (!config.access.allowedUsers.length && !config.access.allowedGroups.length) {
@@ -38,7 +47,8 @@ async function main(): Promise<void> {
     );
   }
 
-  const app = createContainer(config, logger);
+  const queue = config.role === 'gateway' ? new JobQueue({ logger }) : undefined;
+  const app = createContainer(config, logger, queue ? { queue } : {});
   if (!app.video.enabled) logger.info('YouTube summaries are off: add a free GEMINI_API_KEY to .env to turn them on');
   logger.info(
     {
@@ -47,6 +57,7 @@ async function main(): Promise<void> {
       mainAI: app.providers[0]?.name,
       backup: app.providers[1]?.name ?? 'none',
       platform: process.platform,
+      role: config.role,
     },
     'Starting WhatsApp finance bot',
   );
@@ -61,9 +72,22 @@ async function main(): Promise<void> {
       })
     : undefined;
   metrics.whatsappConnected(false);
+  queue?.start();
+  const jobServer = queue
+    ? startJobServer({
+        host: config.jobs.host,
+        port: config.jobs.port,
+        token: jobsToken(config),
+        queue,
+        usage: new GatewayUsage(app.ai),
+        logger,
+      })
+    : undefined;
   const shutdown = (signal: string, code = 0): void => {
     logger.info({ signal }, 'Shutting down');
     metricsServer?.close();
+    jobServer?.close();
+    queue?.stop();
     app.autoSummary.stop();
     app.tracker.stop();
     state.connection?.close();

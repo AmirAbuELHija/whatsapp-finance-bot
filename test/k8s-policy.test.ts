@@ -65,12 +65,30 @@ test('the metrics Service has the job name the alerts and dashboard use', () => 
 });
 
 test('exactly one copy of the bot, never two at once', () => {
-  assert.match(templates, /replicas: 1\n/);
-  assert.match(templates, /type: Recreate\b/);
+  const bot = read(join(chart, 'templates/deployment.yaml'));
+  assert.match(bot, /replicas: 1\n/);
+  assert.match(bot, /type: Recreate\b/);
   assert.doesNotMatch(templates, /kind: HorizontalPodAutoscaler/);
+  // Workers may scale; they must never hold the WhatsApp login, and the autoscaler must never touch the bot.
+  const worker = read(join(chart, 'templates/worker.yaml'));
+  assert.doesNotMatch(worker, /wfb-auth|persistentVolumeClaim|AUTH_DIR/);
+  assert.deepEqual(
+    [...templates.matchAll(/scaleTargetRef:\s+name: (\S+)/g)].map((m) => m[1]),
+    ['wfb-worker'],
+  );
   // The VM and GKE must not both run it: the VM deploy job is skipped when the target is GKE.
   assert.match(deploy, /vars\.DEPLOY_TARGET != 'gke'/);
   assert.match(deploy, /vars\.DEPLOY_TARGET == 'gke'/);
+});
+
+test('workers are off unless ENABLE_WORKERS is set, and scale from 1 to 2 on open questions', () => {
+  assert.match(values, /^workers:\n {2}enabled: false$/m);
+  assert.match(values, /^ {2}min: 1\n {2}max: 2$/m);
+  assert.match(deploy, /vars\.ENABLE_WORKERS == 'true'/);
+  assert.match(platform, /vars\.ENABLE_WORKERS == 'true'/);
+  // GKE's control plane reaches private nodes on 443 and 10250 only.
+  assert.match(read('deploy/k8s/platform/keda.yaml'), /portHttpsTarget: 10250/);
+  assert.match(templates, /query: .*bot_jobs_open\{job="whatsapp-finance-bot"\}/);
 });
 
 test('the bot namespace enforces the restricted Pod Security level', () => {
@@ -81,6 +99,7 @@ test('the bot namespace enforces the restricted Pod Security level', () => {
 test('the add-on versions the Platform workflow installs are pinned', () => {
   const versions = read('deploy/k8s/platform/versions.env');
   assert.match(versions, /^ESO_CHART_VERSION=\d+\.\d+\.\d+$/m);
+  assert.match(versions, /^KEDA_CHART_VERSION=\d+\.\d+\.\d+$/m);
   assert.match(versions, /^KPS_CHART_VERSION=\d+\.\d+\.\d+$/m);
 });
 

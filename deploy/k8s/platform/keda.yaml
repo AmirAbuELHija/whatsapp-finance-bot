@@ -1,0 +1,15 @@
+# KEDA: scales the bot's workers on the number of open questions (deploy/helm/wfb-bot/templates/worker.yaml).
+# Installed only with ENABLE_WORKERS=true. Sized for the small cluster.
+resources:
+  operator:
+    requests: { cpu: 20m, memory: 80Mi }
+    limits: { cpu: 500m, memory: 256Mi }
+  metricServer:
+    requests: { cpu: 20m, memory: 64Mi }
+    limits: { cpu: 500m, memory: 256Mi }
+webhooks:
+  enabled: false # only checks ScaledObjects for mistakes; CI does that here
+# The control plane calls KEDA's metrics server directly. On private nodes GKE's own firewall rules open only
+# ports 443 and 10250 for it, so listen on 10250 (the default, 6443, would need an extra firewall rule).
+service:
+  portHttpsTarget: 10250

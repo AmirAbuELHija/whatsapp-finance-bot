@@ -31,3 +31,24 @@ resources:
 
 serviceMonitor:
   enabled: true # needs kube-prometheus-stack (Platform workflow)
+
+# Split the bot: this pod keeps the WhatsApp connection and login, and worker pods answer the questions.
+# Off = one pod does everything. The Deploy workflow turns it on when the repository variable
+# ENABLE_WORKERS is "true". Autoscaling needs KEDA (Platform workflow, same variable).
+workers:
+  enabled: false
+  image: '' # set to update only the workers; empty = the bot's image
+  min: 1
+  max: 2
+  concurrency: 3 # questions one worker answers at once; more open questions than this = one more worker
+  autoscaling:
+    enabled: true
+    prometheus: http://kube-prometheus-stack-prometheus.monitoring:9090
+  resources:
+    requests:
+      cpu: 100m
+      memory: 384Mi
+    limits:
+      memory: 1536Mi
+
+jobsPort: 9465

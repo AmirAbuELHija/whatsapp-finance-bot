@@ -204,6 +204,42 @@ side's disk goes stale. On every start, the VM and the pod each compare their di
 (file times are kept in the archive) and take the backup only if it is newer. After an ordinary
 restart both are equal and nothing changes; after switching sides, the stale copy is replaced.
 
+### One WhatsApp pod and 1-2 workers (optional)
+
+WhatsApp allows one connection per login, so the bot itself can't be copied. Instead it can be split:
+
+```
+WhatsApp ◀──▶ wfb-bot (gateway, always 1)                    wfb-worker (1, or 2 under load)
+              connection + login, who may ask, quick     ◀── asks for a question, answers it with
+              commands, timers and alerts, the queue,    ──▶ the AI, market data and Chromium,
+              chat memory, trades and watchlists             brings the answer back
+```
+
+- **Sharing the work.** The gateway keeps the queue. A worker takes a question together with that chat's recent
+  messages, so any worker can answer any chat. If a worker dies, the question goes to another one after 30 s.
+- **Scaling.** One worker answers 3 questions at once. When more are open, KEDA starts the second worker, and
+  removes it after 5 quiet minutes. It counts open questions, not CPU: a worker mostly waits for the AI.
+- **The login never moves.** The gateway is the same deployment, with the same disk and backup, so turning this on
+  or off needs no new QR code (one reconnect, like any deploy).
+- **Limits.** The gateway is still a single pod. Chat memory and questions being answered are lost when it
+  restarts, as before; trades, watchlists and settings are on its disk. Exit code 3 still restarts in a loop on GKE.
+
+Turn it on:
+
+1. Set the repository variable `ENABLE_WORKERS=true`.
+2. Run the Platform workflow: it installs KEDA. Check: `kubectl get apiservice v1beta1.external.metrics.k8s.io`
+   says `True`.
+3. Run Deploy with the current image digest. The bot reconnects once; if the new pods don't become ready, Deploy
+   rolls back.
+4. Check: `kubectl -n wfb get pods` shows `wfb-bot` and one `wfb-worker`, and `@bot` answers a question.
+
+Update only the AI part: Deploy → Run workflow → tick *only_workers*. WhatsApp stays connected.
+Turn it off: `ENABLE_WORKERS=false`, then Deploy again with the current digest. Do this *before* rolling back to an
+image from before the split: it doesn't know the worker role.
+
+After a settings change restart both: `kubectl -n wfb rollout restart deploy/wfb-bot deploy/wfb-worker`.
+See it without a cluster: `npm run demo:cluster` (simulated WhatsApp and AI, no keys needed).
+
 ### Day-to-day on GKE
 
 ```bash

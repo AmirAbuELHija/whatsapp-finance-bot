@@ -41,6 +41,8 @@ import { MassiveEndOfDay } from '../adapters/market/massive-eod.js';
 import { AlpacaLiveData } from '../adapters/market/alpaca-live.js';
 import { FallbackMarketData } from '../adapters/market/fallback-market.js';
 import { ConversationHistory } from '../services/conversation/history.js';
+import { RemoteBrain, type Brain } from '../services/jobs/brain.js';
+import type { JobQueue } from '../services/jobs/job-queue.js';
 import { MessageHandler } from '../services/messaging/message-handler.js';
 import { RateLimiter } from '../services/security/rate-limiter.js';
 
@@ -49,12 +51,15 @@ export interface ContainerOverrides {
   /** Keep state files (model health, quota, automatic summary) in memory only (tests). */
   memoryHealth?: boolean;
   openAIClient?: ChatCompletionsClient;
+  /** Gateway: hand the AI work and the summary pictures to workers through this queue. */
+  queue?: JobQueue;
 }
 
 /** One Gemini client and one model-health record, shared by chat routing, rating and video. */
 export interface GeminiShared {
   api: GeminiApi;
   health: ModelHealth;
+  quota: QuotaTracker;
 }
 
 export function createGeminiShared(
@@ -79,6 +84,7 @@ export function createGeminiShared(
       quota,
     ),
     health: new ModelHealth(Date.now, store),
+    quota,
   };
 }
 
@@ -229,11 +235,18 @@ export function createContainer(config: AppConfig, logger: Logger, overrides: Co
     backups: marketBackups(config, fetchImpl),
     timeZone: config.bot.timezone,
   });
+  const brain: Brain = overrides.queue
+    ? new RemoteBrain(overrides.queue, history)
+    : {
+        ask: (...args) => agent.ask(...args),
+        summarize: (input) => agent.summarize(input),
+        build: (language) => dashboard.build(language),
+      };
   const autoSummary = new AutoSummaryScheduler({
     store: overrides.memoryHealth
       ? new MemoryAutoSummaryStore()
       : new JsonFileAutoSummaryStore(join(config.whatsapp.authDir, AUTO_SUMMARY.stateFile), logger),
-    build: () => dashboard.build(AUTO_SUMMARY.language),
+    build: () => brain.build(AUTO_SUMMARY.language),
     timeZone: config.bot.timezone,
     logger,
   });
@@ -250,8 +263,8 @@ export function createContainer(config: AppConfig, logger: Logger, overrides: Co
     market,
     news,
     history,
-    summarizer: agent,
-    dashboard,
+    summarizer: brain,
+    dashboard: brain,
     autoSummary,
     tracker,
     logger,
@@ -265,11 +278,27 @@ export function createContainer(config: AppConfig, logger: Logger, overrides: Co
     config,
     logger,
     commands,
-    agent,
+    agent: brain,
     rateLimiter: new RateLimiter(config.access.rateLimitPerMinute),
   });
 
-  return { market, news, video, providers, rater, history, tools, agent, commands, handler, autoSummary, tracker };
+  return {
+    market,
+    news,
+    video,
+    providers,
+    rater,
+    history,
+    tools,
+    agent,
+    dashboard,
+    commands,
+    handler,
+    autoSummary,
+    tracker,
+    /** Gemini quota and resting models (shared between gateway and workers). */
+    ai: { quota: gemini.quota, health: gemini.health },
+  };
 }
 
 export type Container = ReturnType<typeof createContainer>;

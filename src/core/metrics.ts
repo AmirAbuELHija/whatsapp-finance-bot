@@ -122,6 +122,17 @@ export const metrics = {
   messageError(): void {
     incrementCounter('bot_message_errors_total', 'Incoming messages that failed handling.');
   },
+  jobsOpen(open: number, waiting: number): void {
+    setGauge('bot_jobs_open', 'Questions being answered or waiting for a worker (drives the worker autoscaler).', open);
+    setGauge('bot_jobs_waiting', 'Questions no worker has taken yet.', waiting);
+  },
+  jobFinished(kind: string, result: 'success' | 'error' | 'abandoned', seconds: number): void {
+    incrementCounter('bot_jobs_total', 'Work done by the workers, by kind and result.', { kind, result });
+    observeHistogram('bot_job_seconds', 'Time from queueing a job to its result.', seconds, { kind });
+  },
+  workersConnected(count: number): void {
+    setGauge('bot_workers_connected', 'Workers the gateway heard from in the last minute.', count);
+  },
   providerRequest(kind: 'ai' | 'http', provider: string, result: 'success' | 'error' | 'cache'): void {
     incrementCounter('bot_provider_requests_total', 'Requests to AI and HTTP data providers, by result.', {
       kind,

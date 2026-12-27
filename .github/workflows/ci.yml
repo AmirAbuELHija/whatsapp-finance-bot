@@ -120,26 +120,41 @@ jobs:
           mkdir -p rendered
           helm template wfb-bot deploy/helm/wfb-bot -n wfb \
             --set image.ref="$IMAGE" --set backup.bucket=ci-wfb-backups > rendered/bot.yaml
-          kubeconform -strict -summary -ignore-missing-schemas -schema-location default -schema-location "$CRD_SCHEMAS" rendered/bot.yaml
-      - name: Bot chart rules (one copy, digest-pinned image, hardened pod)
+          # The same with the bot split into a WhatsApp pod and workers (ENABLE_WORKERS=true).
+          helm lint deploy/helm/wfb-bot --strict --set image.ref="$IMAGE" --set backup.bucket=ci-wfb-backups \
+            --set workers.enabled=true
+          helm template wfb-bot deploy/helm/wfb-bot -n wfb \
+            --set image.ref="$IMAGE" --set backup.bucket=ci-wfb-backups --set workers.enabled=true > rendered/bot-split.yaml
+          kubeconform -strict -summary -ignore-missing-schemas -schema-location default -schema-location "$CRD_SCHEMAS" \
+            rendered/bot.yaml rendered/bot-split.yaml
+      - name: Bot chart rules (one WhatsApp pod, digest-pinned image, hardened pods)
         run: |
           set -euo pipefail
           if helm template wfb-bot deploy/helm/wfb-bot --set image.ref=example/bot:latest \
             --set backup.bucket=ci >/dev/null 2>&1; then
             echo "::error::The chart accepted an image without a digest"; exit 1
           fi
-          python3 - rendered/bot.yaml <<'PY'
+          cat > chart-rules.py <<'PY'
           import sys, yaml
           docs = [d for d in yaml.safe_load_all(open(sys.argv[1])) if d]
-          (deploy,) = [d for d in docs if d["kind"] == "Deployment"]
-          (service,) = [d for d in docs if d["kind"] == "Service"]
-          pod = deploy["spec"]["template"]["spec"]
-          containers = pod["containers"] + pod.get("initContainers", [])
+          named = lambda kind: {d["metadata"]["name"]: d for d in docs if d["kind"] == kind}
+          deployments, scalers = named("Deployment"), named("ScaledObject")
+          deploy = deployments["wfb-bot"]
+          service = named("Service")["whatsapp-finance-bot"]
+          pods = [d["spec"]["template"]["spec"] for d in deployments.values()]
+          containers = [c for pod in pods for c in pod["containers"] + pod.get("initContainers", [])]
+          split = sys.argv[2] == "split"
+          uses_login = [n for n, d in deployments.items()
+                        if any("persistentVolumeClaim" in v for v in d["spec"]["template"]["spec"]["volumes"])]
           rules = {
+              "workers only when asked for": set(deployments) == ({"wfb-bot", "wfb-worker"} if split else {"wfb-bot"}),
+              "only the bot pod has the WhatsApp login": uses_login == ["wfb-bot"],
+              "only the workers are autoscaled": [s["spec"]["scaleTargetRef"]["name"] for s in scalers.values()]
+              == (["wfb-worker"] if split else []),
               "exactly 1 copy (WhatsApp allows one session)": deploy["spec"]["replicas"] == 1,
               "Recreate, so two copies never overlap": deploy["spec"]["strategy"]["type"] == "Recreate",
-              "pod runs as non-root": pod["securityContext"].get("runAsNonRoot") is True,
-              "no hostPath volumes": not any("hostPath" in v for v in pod["volumes"]),
+              "pods run as non-root": all(p["securityContext"].get("runAsNonRoot") is True for p in pods),
+              "no hostPath volumes": not any("hostPath" in v for p in pods for v in p["volumes"]),
               "every container: read-only root, no privilege escalation, no capabilities": all(
                   c["securityContext"].get("readOnlyRootFilesystem") is True
                   and c["securityContext"].get("allowPrivilegeEscalation") is False
@@ -155,6 +170,8 @@ jobs:
               sys.exit(1)
           print("chart rules hold")
           PY
+          python3 chart-rules.py rendered/bot.yaml single
+          python3 chart-rules.py rendered/bot-split.yaml split
       - name: Monitoring inputs (alerts, Alertmanager config, dashboard) and platform manifests
         run: |
           set -euo pipefail
@@ -171,6 +188,9 @@ jobs:
           helm repo add prometheus-community https://prometheus-community.github.io/helm-charts
           helm template external-secrets external-secrets/external-secrets -n external-secrets \
             --version "$ESO_CHART_VERSION" > /dev/null
+          helm repo add kedacore https://kedacore.github.io/charts
+          helm template keda kedacore/keda -n keda --version "$KEDA_CHART_VERSION" \
+            -f deploy/k8s/platform/keda.yaml > /dev/null
           helm template kube-prometheus-stack prometheus-community/kube-prometheus-stack -n monitoring \
             --version "$KPS_CHART_VERSION" -f deploy/k8s/platform/kube-prometheus-stack.yaml \
             -f rendered/alertmanager-values.yaml > rendered/kube-prometheus-stack.yaml
