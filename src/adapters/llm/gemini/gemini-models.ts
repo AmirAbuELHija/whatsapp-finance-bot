@@ -155,6 +155,22 @@ export class ModelHealth {
       .map((key) => ({ key, until: new Date(this.until.get(key) ?? 0) }));
   }
 
+  /** Resting models and when each comes back, to share with other processes. */
+  snapshot(): Record<string, number> {
+    return Object.fromEntries([...this.until].filter(([key]) => this.check(key)));
+  }
+
+  /** Also rests the models another process found slow or broken. */
+  merge(resting: Readonly<Record<string, number>>): void {
+    let changed = false;
+    for (const [key, until] of Object.entries(resting)) {
+      if (until <= Math.max(this.now(), this.until.get(key) ?? 0)) continue;
+      this.until.set(key, until);
+      changed = true;
+    }
+    if (changed) this.persist();
+  }
+
   /** Puts every model back in rotation. */
   clear(): void {
     this.until.clear();

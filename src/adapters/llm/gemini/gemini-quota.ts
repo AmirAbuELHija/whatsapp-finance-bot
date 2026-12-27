@@ -68,6 +68,30 @@ export class QuotaTracker {
     this.persist();
   }
 
+  /** Today's requests per model. */
+  snapshot(): { day: string; counts: Record<string, number> } {
+    this.rollDay();
+    return { day: this.day, counts: { ...this.counts } };
+  }
+
+  /** Adds requests made by another process (a worker). Another day's requests don't count any more. */
+  addUsage(day: string, counts: Readonly<Record<string, number>>): void {
+    this.rollDay();
+    const used = Object.entries(counts).filter(([, n]) => n > 0);
+    if (day !== this.day || !used.length) return;
+    for (const [model, n] of used)
+      this.counts[model] = Math.min((this.counts[model] ?? 0) + n, Number.MAX_SAFE_INTEGER);
+    this.persist();
+  }
+
+  /** Takes over the totals of all processes together. */
+  replace(day: string, counts: Readonly<Record<string, number>>): void {
+    this.rollDay();
+    if (day !== this.day) return;
+    this.counts = { ...counts };
+    this.persist();
+  }
+
   /** Google said the daily quota is used up (our count was off, e.g. requests from AI Studio itself). */
   exhaustToday(model: string): void {
     this.rollDay();

@@ -10,8 +10,10 @@ import type { Logger } from '../../core/types.js';
 export interface MetricsServerOptions {
   host: string;
   port: number;
-  /** True while WhatsApp is connected; drives /readyz. */
+  /** True while WhatsApp (a worker: the gateway) is connected; drives /readyz. */
   isReady: () => boolean;
+  /** What /readyz says when not ready. */
+  notReady?: string;
   logger?: Logger;
 }
 
@@ -30,7 +32,7 @@ export function startMetricsServer(options: MetricsServerOptions): Server {
       const ready = options.isReady();
       res
         .writeHead(ready ? 200 : 503, { 'content-type': 'application/json' })
-        .end(ready ? '{"status":"ready"}\n' : '{"status":"whatsapp-disconnected"}\n');
+        .end(`${JSON.stringify({ status: ready ? 'ready' : (options.notReady ?? 'whatsapp-disconnected') })}\n`);
       return;
     }
     if (path === '/metrics') {

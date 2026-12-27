@@ -12,6 +12,10 @@ on:
       image:
         description: 'Roll back: full image reference to run (…/bot@sha256:…). Empty = build the current commit.'
         required: false
+      only_workers:
+        description: 'GKE with ENABLE_WORKERS=true: update only the workers, so WhatsApp stays connected.'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -205,6 +209,8 @@ jobs:
       CLUSTER: ${{ vars.GCP_GKE_CLUSTER }}
       ZONE: ${{ vars.GCP_ZONE }}
       RELEASE: wfb-bot
+      WORKERS: ${{ vars.ENABLE_WORKERS == 'true' }}
+      ONLY_WORKERS: ${{ inputs.only_workers || false }}
       NAMESPACE: wfb
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -228,21 +234,39 @@ jobs:
             -o jsonpath='{.spec.template.spec.containers[?(@.name=="bot")].image}' 2>/dev/null || true)"
           echo "previous=${previous}" >> "$GITHUB_OUTPUT"
           echo "since=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
-          echo "Previous: ${current:-none} (release revision ${previous:-none})"
-          echo "New:      ${IMAGE}"
-          if [ "$current" = "$IMAGE" ]; then
-            echo "::notice::This exact image is already deployed; nothing to switch."
+          current_worker="$(kubectl -n "$NAMESPACE" get deploy wfb-worker \
+            -o jsonpath='{.spec.template.spec.containers[?(@.name=="worker")].image}' 2>/dev/null || true)"
+          bot_image="$IMAGE"
+          if [ "$ONLY_WORKERS" = true ]; then
+            if [ "$WORKERS" != true ] || [ -z "$current" ] || [ -z "$current_worker" ]; then
+              echo "::error::only_workers needs ENABLE_WORKERS=true and workers that are already running"
+              exit 1
+            fi
+            bot_image="$current"
+          fi
+          wanted_worker=""
+          if [ "$WORKERS" = true ]; then wanted_worker="$IMAGE"; fi
+          echo "Previous: ${current:-none}, workers ${current_worker:-none} (release revision ${previous:-none})"
+          echo "New:      ${bot_image}, workers ${wanted_worker:-none}"
+          if [ "$current" = "$bot_image" ] && [ "$current_worker" = "$wanted_worker" ]; then
+            echo "::notice::Exactly this is already deployed; nothing to switch."
             echo "changed=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           echo "changed=true" >> "$GITHUB_OUTPUT"
+          # The bot pod restarts (and reconnects) unless only the workers' image changes.
+          if [ "$current" != "$bot_image" ] || [ -z "$current_worker" ] || [ -z "$wanted_worker" ]; then
+            echo "reconnects=true" >> "$GITHUB_OUTPUT"
+          fi
           # Readiness = connected to WhatsApp, so --wait returns only once the new pod is connected.
           helm upgrade --install "$RELEASE" deploy/helm/wfb-bot -n "$NAMESPACE" \
-            --set image.ref="$IMAGE" \
+            --set image.ref="$bot_image" \
+            --set workers.enabled="$WORKERS" \
+            --set workers.image="$wanted_worker" \
             --set backup.bucket="${GCP_PROJECT_ID}-wfb-backups" \
             --wait --timeout 10m
       - name: Verify the new pod reconnected to WhatsApp
-        if: steps.upgrade.outputs.changed == 'true'
+        if: steps.upgrade.outputs.reconnects == 'true'
         run: |
           since="${{ steps.upgrade.outputs.since }}"
           for _ in $(seq 1 30); do

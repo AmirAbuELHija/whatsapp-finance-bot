@@ -1,0 +1,185 @@
+{{- if .Values.workers.enabled }}
+# Workers answer the questions: AI, market data, pictures. They keep nothing on disk and never see the
+# WhatsApp login, so they can be added, replaced or restarted while the bot pod stays connected.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: wfb-worker
+  labels:
+    {{- include "wfb.workerLabels" . | nindent 4 }}
+spec:
+  {{- if not .Values.workers.autoscaling.enabled }}
+  replicas: {{ .Values.workers.min }}
+  {{- end }}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: { maxSurge: 1, maxUnavailable: 0 }
+  revisionHistoryLimit: 5
+  selector:
+    matchLabels:
+      {{- include "wfb.workerSelector" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "wfb.workerSelector" . | nindent 8 }}
+    spec:
+      serviceAccountName: wfb-worker
+      automountServiceAccountToken: false
+      shareProcessNamespace: true # reaps Chromium's leftover child processes (see deployment.yaml)
+      # On a deploy or scale-down a worker takes no new questions and finishes the ones it has.
+      terminationGracePeriodSeconds: 300
+      securityContext:
+        {{- include "wfb.podSecurity" . | nindent 8 }}
+      containers:
+        - name: worker
+          image: {{ include "wfb.workerImage" . }}
+          {{- include "wfb.containerSecurity" . | nindent 10 }}
+          env:
+            - { name: BOT_ROLE, value: worker }
+            - { name: GATEWAY_URL, value: "http://wfb-gateway:{{ .Values.jobsPort }}" }
+            - { name: WORKER_CONCURRENCY, value: {{ .Values.workers.concurrency | quote }} }
+            - { name: BOT_IMAGE, value: {{ include "wfb.workerImage" . | quote }} }
+            {{- include "wfb.commonEnv" . | nindent 12 }}
+          ports:
+            - name: metrics
+              containerPort: {{ .Values.metricsPort }}
+          # Ready = the bot pod answers.
+          readinessProbe:
+            httpGet: { path: /readyz, port: metrics }
+            periodSeconds: 10
+            failureThreshold: 3
+          livenessProbe:
+            httpGet: { path: /healthz, port: metrics }
+            initialDelaySeconds: 60
+            periodSeconds: 30
+            failureThreshold: 3
+          resources:
+            {{- toYaml .Values.workers.resources | nindent 12 }}
+          volumeMounts:
+            - { name: settings, mountPath: /run/secrets, readOnly: true }
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: settings
+          secret:
+            secretName: wfb-bot-env
+            defaultMode: 0440
+        - name: tmp
+          emptyDir:
+            sizeLimit: 256Mi
+---
+# No Google access at all (unlike the bot pod, which reads and writes the login backup).
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: wfb-worker
+  labels:
+    {{- include "wfb.workerLabels" . | nindent 4 }}
+automountServiceAccountToken: false
+---
+# Where workers reach the bot pod. Also while it isn't connected to WhatsApp yet.
+apiVersion: v1
+kind: Service
+metadata:
+  name: wfb-gateway
+  labels:
+    {{- include "wfb.workerLabels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  publishNotReadyAddresses: true
+  selector:
+    {{- include "wfb.selector" . | nindent 4 }}
+  ports:
+    - name: jobs
+      port: {{ .Values.jobsPort }}
+      targetPort: jobs
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-workers
+  labels:
+    {{- include "wfb.workerLabels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "wfb.selector" . | nindent 6 }}
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- include "wfb.workerSelector" . | nindent 14 }}
+      ports:
+        - protocol: TCP
+          port: {{ .Values.jobsPort }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-prometheus-workers
+  labels:
+    {{- include "wfb.workerLabels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "wfb.workerSelector" . | nindent 6 }}
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+      ports:
+        - protocol: TCP
+          port: {{ .Values.metricsPort }}
+{{- if .Values.serviceMonitor.enabled }}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: whatsapp-finance-bot-worker
+  labels:
+    {{- include "wfb.workerLabels" . | nindent 4 }}
+spec:
+  selector:
+    matchLabels:
+      {{- include "wfb.workerSelector" . | nindent 6 }}
+  podMetricsEndpoints:
+    - port: metrics
+      path: /metrics
+      interval: 15s
+{{- end }}
+{{- if .Values.workers.autoscaling.enabled }}
+---
+# Scales on open questions (waiting or being answered), not CPU: a worker mostly waits for the AI, so its
+# CPU stays low even when it is full. More open questions than one worker answers at once = a second worker.
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: wfb-worker
+  labels:
+    {{- include "wfb.workerLabels" . | nindent 4 }}
+spec:
+  scaleTargetRef:
+    name: wfb-worker
+  pollingInterval: 15
+  minReplicaCount: {{ .Values.workers.min }}
+  maxReplicaCount: {{ .Values.workers.max }}
+  # Prometheus unreachable: keep the normal number of workers.
+  fallback:
+    failureThreshold: 4
+    replicas: {{ .Values.workers.min }}
+  advanced:
+    horizontalPodAutoscalerConfig:
+      behavior:
+        scaleDown:
+          stabilizationWindowSeconds: 300 # five quiet minutes before a worker goes away
+  triggers:
+    - type: prometheus
+      metadata:
+        serverAddress: {{ .Values.workers.autoscaling.prometheus }}
+        # The peak of the last minute, so a short burst between two scrapes of the autoscaler still counts.
+        query: max(max_over_time(bot_jobs_open{job="whatsapp-finance-bot"}[1m]))
+        threshold: {{ .Values.workers.concurrency | quote }}
+{{- end }}
+{{- end }}

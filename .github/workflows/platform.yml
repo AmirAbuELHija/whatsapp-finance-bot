@@ -57,6 +57,14 @@ jobs:
             --namespace external-secrets --version "$ESO_CHART_VERSION" \
             --set installCRDs=true --wait --timeout 10m
           envsubst '${GCP_PROJECT_ID}' < deploy/k8s/platform/secret-store.yaml | kubectl apply -f -
+      - name: KEDA (scales the workers; only with ENABLE_WORKERS=true)
+        if: vars.ENABLE_WORKERS == 'true'
+        run: |
+          set -a; . deploy/k8s/platform/versions.env; set +a
+          helm repo add kedacore https://kedacore.github.io/charts
+          helm repo update kedacore
+          helm upgrade --install keda kedacore/keda --namespace keda --version "$KEDA_CHART_VERSION" \
+            -f deploy/k8s/platform/keda.yaml --wait --timeout 10m
       - name: Monitoring inputs from deploy/docker/monitoring (same alerts, Alertmanager config, dashboard as the VM)
         run: python3 deploy/k8s/platform/render.py rendered
       - name: Prometheus, Grafana, Alertmanager

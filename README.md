@@ -152,6 +152,7 @@ All settings live in `.env` (see [`.env.example`](.env.example) for every option
 | `MASSIVE_API_KEY` | — | Optional last-close backup for `@bot summary` (massive.com, formerly Polygon.io; free plan) |
 | `CHROMIUM_PATH` | auto | Chromium/Chrome that draws the summary pictures; `off` = always use the built-in SVG version |
 | `LOG_LEVEL` / `TIMEZONE` | `info` / `Asia/Jerusalem` | Logging / times in replies |
+| `BOT_ROLE` | `all` | `all` = one process. `gateway` / `worker` split the bot on Kubernetes; the Helm chart sets this ([`infra/README.md`](infra/README.md)) |
 | `METRICS_ENABLED` / `METRICS_HOST` / `METRICS_PORT` | `true` / `127.0.0.1` / `9464` | Prometheus `/metrics` + `/healthz` + `/readyz` endpoints |
 
 Technical constants (endpoints, timeouts, cache lifetimes, limits) are in [`src/config/constants.ts`](src/config/constants.ts); ticker aliases, currencies and news feeds in [`src/config/reference-data.ts`](src/config/reference-data.ts); every AI prompt in [`src/config/prompts.ts`](src/config/prompts.ts).
@@ -205,7 +206,8 @@ src/
 │   ├── summary/                Market snapshot (Yahoo → Alpaca → Massive), AI-written story, @bot summary
 │   ├── schedule/               Automatic daily summary ("@bot auto on 23:15") on US trading days
 │   ├── tracker/                Per-chat trades (TP / SL alerts) and watchlist, live price feed
-│   └── conversation/           Per-chat memory
+│   ├── conversation/           Per-chat memory
+│   └── jobs/                   Split bot (GKE): the gateway's queue, and what a worker does with a job
 └── adapters/                   Talking to the outside world
     ├── whatsapp/               Baileys connection · ChatTransport implementation · message conversion
     ├── llm/                    OpenAI-compatible provider · Gemini (native API, model catalog, router, rater, mapping)
@@ -214,6 +216,7 @@ src/
     ├── reports/                Stock report cards, charts, trades / watchlist cards, summary pictures (headless Chromium) and SVG fallback
     ├── documents/              PowerPoint (.pptx) and Word (.docx) builders
     ├── storage/                Small JSON state files (automatic summary settings, trades and watchlists)
+    ├── jobs/                   Split bot (GKE): HTTP between the gateway and its workers
     └── http/                   Shared HTTP client (timeouts, cache, typed errors)
 ```
 

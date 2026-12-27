@@ -112,6 +112,29 @@ export const TIMING = {
   maxDisconnectedMs: 15 * 60_000,
 } as const;
 
+/** Work handed from the gateway pod to the worker pods (BOT_ROLE=gateway / worker). */
+export const JOBS = {
+  /** A worker's request for work stays open this long when there is none. */
+  pollMs: 25_000,
+  requestTimeoutMs: 60_000,
+  /** A worker that doesn't renew for this long is taken for dead, and its job goes to another one. */
+  leaseMs: 30_000,
+  renewMs: 8_000,
+  sweepMs: 5_000,
+  /** No worker took the job: tell the user instead of leaving them waiting. */
+  maxWaitMs: 2 * 60_000,
+  /** Longer than the slowest real job (a long YouTube video, with a retry). */
+  maxRunMs: 8 * 60_000,
+  maxAttempts: 2,
+  /** Open jobs (waiting + running) before new questions are refused. */
+  maxOpen: 100,
+  retryMs: 2_000,
+  deliverAttempts: 5,
+  workerGoneMs: 60_000,
+  /** Pictures and documents travel inside the JSON as base64. */
+  maxBodyBytes: 64 * 1024 * 1024,
+} as const;
+
 export const AI = {
   /** Room for a whole document or deck in one tool call. */
   maxCompletionTokens: 6_144,

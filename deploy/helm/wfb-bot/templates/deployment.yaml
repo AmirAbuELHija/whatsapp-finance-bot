@@ -30,13 +30,7 @@ spec:
       shareProcessNamespace: true
       terminationGracePeriodSeconds: 60
       securityContext:
-        runAsNonRoot: true
-        runAsUser: 1000 # the image's "node" user
-        runAsGroup: 1000
-        fsGroup: 1000
-        fsGroupChangePolicy: OnRootMismatch
-        seccompProfile:
-          type: RuntimeDefault
+        {{- include "wfb.podSecurity" . | nindent 8 }}
       initContainers:
         # The newer session copy wins: restore the backup when this disk has none (first start, right after
         # moving from the VM) or an older one (the bot ran on the VM meanwhile). Files keep their times in
@@ -126,20 +120,22 @@ spec:
           image: {{ include "wfb.image" . }}
           {{- include "wfb.containerSecurity" . | nindent 10 }}
           env:
-            - { name: NODE_ENV, value: production }
             - { name: AUTH_DIR, value: /app/auth }
-            - { name: ENV_FILE, value: /run/secrets/bot.env }
             - { name: BOT_IMAGE, value: {{ include "wfb.image" . | quote }} }
-            - { name: HOME, value: /tmp }
-            - { name: XDG_CONFIG_HOME, value: /tmp/.config }
-            - { name: XDG_CACHE_HOME, value: /tmp/.cache }
-            # Real environment variables win over the .env file: metrics always listen for Prometheus.
-            - { name: METRICS_ENABLED, value: "true" }
-            - { name: METRICS_HOST, value: 0.0.0.0 }
-            - { name: METRICS_PORT, value: {{ .Values.metricsPort | quote }} }
+            {{- if .Values.workers.enabled }}
+            # Only WhatsApp, quick commands, the queue, the timers and the lists; workers do the rest (worker.yaml).
+            - { name: BOT_ROLE, value: gateway }
+            - { name: JOBS_HOST, value: 0.0.0.0 }
+            - { name: JOBS_PORT, value: {{ .Values.jobsPort | quote }} }
+            {{- end }}
+            {{- include "wfb.commonEnv" . | nindent 12 }}
           ports:
             - name: metrics
               containerPort: {{ .Values.metricsPort }}
+            {{- if .Values.workers.enabled }}
+            - name: jobs
+              containerPort: {{ .Values.jobsPort }}
+            {{- end }}
           # Ready = connected to WhatsApp (the Deploy workflow waits for this, then rolls back if it never comes).
           readinessProbe:
             httpGet: { path: /readyz, port: metrics }

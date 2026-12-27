@@ -107,7 +107,7 @@ first login, and treat the Grafana volume as sensitive (it holds the admin accou
 ## Alerts
 
 Rules live in `alerts.yml`: `BotDown`, `WhatsAppDisconnected`, `WhatsAppLoggedOut`,
-`HighMessageErrorRate` (>20% for 10m), `HighMessageLatency` (p95 > 30s for 10m),
+`NoWorkers` and `QuestionsWaiting` (only with workers on GKE), `HighMessageErrorRate` (>20% for 10m), `HighMessageLatency` (p95 > 30s for 10m),
 `ProviderErrors` (>50% for 15m), `DiskFillingUp` (>85%), `HostMemoryPressure` (>90%).
 
 `DiskFillingUp` watches `/` and `/mnt/stateful_partition`: on Container-Optimized OS (the VM

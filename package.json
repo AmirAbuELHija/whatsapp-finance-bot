@@ -13,6 +13,7 @@
     "start": "node dist/main.js",
     "dev": "tsx watch src/main.ts",
     "check": "tsx scripts/check.ts",
+    "demo:cluster": "tsx scripts/demo-cluster.ts",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
