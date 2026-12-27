@@ -45,5 +45,5 @@ export function runWorker(config: AppConfig, logger: PinoLogger): void {
     });
   }
   worker.start();
-  logger.info({ concurrency: config.jobs.concurrency, image: config.image || undefined }, 'Worker started');
+  logger.info('Worker started');
 }

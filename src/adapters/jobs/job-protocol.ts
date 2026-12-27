@@ -1,5 +1,5 @@
 /** What the gateway and the workers say to each other: JSON over HTTP inside the cluster. */
-import { createHash } from 'node:crypto';
+import { scryptSync } from 'node:crypto';
 import type { AppConfig } from '../../config/env.js';
 import type { AiUsage } from '../../services/jobs/ai-usage.js';
 import type { JobOutcome, LeasedJob } from '../../services/jobs/job-types.js';
@@ -32,7 +32,8 @@ export const PATHS = { lease: '/jobs/lease', renew: '/jobs/renew', result: '/job
  * lets only workers in; this is the second lock.
  */
 export function jobsToken(config: Pick<AppConfig, 'gemini' | 'llm'>): string {
-  return createHash('sha256').update(`wfb-jobs\n${config.gemini.apiKey}\n${config.llm.apiKey}`).digest('hex');
+  // scrypt, not a plain hash: the token must not make it any easier to guess the keys it comes from.
+  return scryptSync(`${config.gemini.apiKey}\n${config.llm.apiKey}`, 'wfb-jobs', 32).toString('hex');
 }
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null;

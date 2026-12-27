@@ -25,13 +25,21 @@ const difference = (a: Record<string, number>, b: Record<string, number>): Recor
       .filter(([, n]) => n > 0),
   );
 
+/** Only model names with sensible numbers: a report ends up in the state files on the gateway's disk. */
+const cleaned = (values: Record<string, unknown>): Record<string, number> =>
+  Object.fromEntries(
+    Object.entries(values)
+      .filter(([key, n]) => /^[\w./:|-]{1,100}$/.test(key) && Number.isFinite(n))
+      .map(([key, n]) => [key, Number(n)]),
+  );
+
 export class GatewayUsage {
   constructor(private readonly ai: AiState) {}
 
   /** Adds a worker's report; returns the totals. */
   exchange(report: AiUsage): AiUsage {
-    this.ai.quota.addUsage(report.day, report.counts);
-    this.ai.health.merge(report.resting);
+    this.ai.quota.addUsage(report.day, cleaned(report.counts));
+    this.ai.health.merge(cleaned(report.resting));
     return this.totals();
   }
 

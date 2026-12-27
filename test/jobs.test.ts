@@ -247,6 +247,9 @@ test('workers see the free AI quota as one: the gateway adds up what each of the
   assert.equal(b.quota.left('flash'), 0);
   assert.ok(a.health.isResting('slow-model'));
 
+  const odd = { day: a.quota.snapshot().day, counts: { 'x\ny': 3, flash: 'many' }, resting: { m: null } } as any;
+  assert.deepEqual(Object.keys(total.exchange(odd).counts), ['flash'], 'odd values never reach the state files');
+
   const report = usageA.take();
   a.quota.record('other'); // used while the report is on its way
   usageA.apply(total.exchange(report));
