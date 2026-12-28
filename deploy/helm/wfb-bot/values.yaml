@@ -46,7 +46,7 @@ workers:
     prometheus: http://kube-prometheus-stack-prometheus.monitoring:9090
   resources:
     requests:
-      cpu: 100m
+      cpu: 50m # a worker mostly waits for the AI; small enough for a second one to fit on the cluster
       memory: 384Mi
     limits:
       memory: 1536Mi
