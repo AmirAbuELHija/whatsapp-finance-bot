@@ -151,6 +151,10 @@ jobs:
               "only the bot pod has the WhatsApp login": uses_login == ["wfb-bot"],
               "only the workers are autoscaled": [s["spec"]["scaleTargetRef"]["name"] for s in scalers.values()]
               == (["wfb-worker"] if split else []),
+              "a deploy never starts an extra worker (it could take the bot's room)": all(
+                  d["spec"]["strategy"]["rollingUpdate"]["maxSurge"] == 0
+                  for n, d in deployments.items() if n == "wfb-worker"
+              ),
               "exactly 1 copy (WhatsApp allows one session)": deploy["spec"]["replicas"] == 1,
               "Recreate, so two copies never overlap": deploy["spec"]["strategy"]["type"] == "Recreate",
               "pods run as non-root": all(p["securityContext"].get("runAsNonRoot") is True for p in pods),
